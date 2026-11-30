@@ -7,7 +7,7 @@ const FIELDS: { key: keyof PricingSettings; label: string; hint: string; prefix?
   { key: "monthly_ngn", label: "Monthly", hint: "Price per month", prefix: "₦" },
   { key: "term_ngn", label: "Term (3 months)", hint: "Exam-season bundle", prefix: "₦" },
   { key: "yearly_ngn", label: "Yearly", hint: "Best-value annual plan", prefix: "₦" },
-  { key: "free_daily_limit", label: "Free daily limit", hint: "Questions/day on the free plan" },
+  { key: "free_daily_limit", label: "Free daily limit", hint: "Not used. The free plan is 5 questions per subject every 6 hours." },
 ];
 
 function formatDateTime(dateStr: string): string {

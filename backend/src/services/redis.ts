@@ -41,19 +41,50 @@ export const getSubjectUsage = async (
   return entry;
 };
 
+// Checks the limit and counts the answer in one step inside Redis. Doing it as a separate
+// read and write let answers sent at the same moment all read the same old count: 20 at
+// once were counted as 1. ARGV: now (ms), window (ms), limit (0 = count without a limit).
+const COUNT_SUBJECT_USAGE = `
+local now, window, limit = tonumber(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3])
+local entry = nil
+local raw = redis.call('GET', KEYS[1])
+if raw then
+  local ok, value = pcall(cjson.decode, raw)
+  if ok and type(value) == 'table' and tonumber(value.expiresAt) and value.expiresAt > now then entry = value end
+end
+if not entry then entry = { count = 0, expiresAt = now + window } end
+local allowed = limit == 0 or entry.count < limit
+if allowed then
+  entry.count = entry.count + 1
+  redis.call('SET', KEYS[1], cjson.encode(entry), 'PX', string.format('%d', math.max(1, entry.expiresAt - now)))
+end
+return { allowed and 1 or 0, entry.count, string.format('%d', entry.expiresAt) }
+`;
+
+async function countSubjectUsage(
+  telegramId: number | string,
+  subject: string,
+  limit: number
+): Promise<SubjectUsage & { allowed: boolean }> {
+  const [allowed, count, expiresAt] = (await client.eval(COUNT_SUBJECT_USAGE, {
+    keys: [`sublimit:${telegramId}:${subject}`],
+    arguments: [String(Date.now()), String(SUBJECT_WINDOW_SECS * 1000), String(limit)],
+  })) as [number, number, string];
+  return { allowed: allowed === 1, count, expiresAt: Number(expiresAt) };
+}
+
 export const incrementSubjectUsage = async (
   telegramId: number | string,
   subject: string
 ): Promise<SubjectUsage> => {
-  const key = `sublimit:${telegramId}:${subject}`;
-  const existing = await getJson<SubjectUsage>(key);
-  const entry: SubjectUsage = existing
-    ? { ...existing, count: existing.count + 1 }
-    : { count: 1, expiresAt: Date.now() + SUBJECT_WINDOW_SECS * 1000 };
-  const ttlSecs = Math.max(1, Math.ceil((entry.expiresAt - Date.now()) / 1000));
-  await setJson(key, entry, ttlSecs);
-  return entry;
+  const { count, expiresAt } = await countSubjectUsage(telegramId, subject, 0);
+  return { count, expiresAt };
 };
+
+// Uses up one of the student's free answers for this subject. `allowed` is false, and
+// nothing is counted, if they have none left.
+export const claimSubjectUsage = (telegramId: number | string, subject: string, limit: number) =>
+  countSubjectUsage(telegramId, subject, limit);
 
 export const getSession = async (telegramId: number | string): Promise<any> => {
   return getJson(`session:${telegramId}`);
@@ -220,6 +251,11 @@ export const markMiniappServed = async (telegramId: number | string, questionIds
 
 export const claimMiniappServed = async (telegramId: number | string, questionId: number): Promise<boolean> => {
   return (await client.sRem(miniappServedKey(telegramId), String(questionId))) === 1;
+};
+
+// Whether this question is waiting for an answer. Unlike claiming, doesn't use it up.
+export const isMiniappServed = async (telegramId: number | string, questionId: number): Promise<boolean> => {
+  return Boolean(await client.sIsMember(miniappServedKey(telegramId), String(questionId)));
 };
 
 // Drops any of these ids from the served list (e.g. once the bookmarks view has shown

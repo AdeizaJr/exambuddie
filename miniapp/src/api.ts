@@ -128,8 +128,9 @@ export const api = {
   getDrillQuestions: (subject: string, topic: string) =>
     req<Question[]>('GET', `/drill?subject=${subject}&topic=${encodeURIComponent(topic)}`),
 
+  // Updates the cached profile too, so other screens don't show the old one
   updateProfile: (body: { exam_type?: string; subjects?: string[] }) =>
-    req<User>('PUT', '/me', body),
+    req<User>('PUT', '/me', body).then(u => { cacheSet('me', u, 30_000); return u; }),
 
   getBookmarks: () => req<Question[]>('GET', '/bookmarks'),
 

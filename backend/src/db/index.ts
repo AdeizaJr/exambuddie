@@ -2,7 +2,6 @@
 import { Pool, types } from 'pg';
 import { User, Question, AttemptLog, UserStats, WeakTopic, SubjectStat } from '../types';
 import { getCachedUser, setCachedUser, clearCachedUser } from '../services/redis';
-import { getPricing } from '../services/pricing';
 import { TRIAL_DAYS } from '../services/trial';
 
 // Return DATE columns as plain strings (not JS Date objects) to avoid timezone shifts
@@ -680,7 +679,7 @@ export async function getLeaderboard(subject?: string): Promise<LeaderboardEntry
   }));
 }
 
-export async function getLeaderboardRank(userId: number, subject?: string): Promise<number | null> {
+export async function getLeaderboardRank(telegramId: number, subject?: string): Promise<number | null> {
   const subjectFilter = subject ? `AND q.subject = $1` : '';
   const params: any[] = subject ? [subject] : [];
 
@@ -702,7 +701,7 @@ export async function getLeaderboardRank(userId: number, subject?: string): Prom
      ) ranked
      JOIN users u ON ranked.id = u.id
      WHERE u.telegram_id = $${params.length + 1}`,
-    [...params, userId]
+    [...params, telegramId]
   );
 
   return rows[0] ? parseInt(rows[0].rank) : null;
@@ -857,26 +856,6 @@ export async function getSubscriptionHistory(userId: number, limit = 10): Promis
     [userId, limit]
   );
   return rows;
-}
-
-export async function checkDailyLimit(
-  user: User
-): Promise<{ allowed: boolean; remaining: number; limit: number }> {
-  if (user.plan === 'premium') return { allowed: true, remaining: 999, limit: 999 };
-
-  // Reset count if it's a new day
-  const today = new Date().toISOString().split('T')[0];
-  if (user.daily_reset_at !== today) {
-    await pool.query(
-      `UPDATE users SET daily_count = 0, daily_reset_at = $1 WHERE telegram_id = $2`,
-      [today, user.telegram_id]
-    );
-    user.daily_count = 0;
-  }
-
-  const limit = getPricing().free_daily_limit;
-  const remaining = limit - user.daily_count;
-  return { allowed: remaining > 0, remaining: Math.max(0, remaining), limit };
 }
 
 export async function incrementDailyCount(telegramId: number | string): Promise<void> {
@@ -1780,6 +1759,17 @@ export async function getRevisionQuestions(
     params
   );
   return rows;
+}
+
+// Which of these questions the student has tried, in the bot or the mini app. Only tried
+// questions may show their answer.
+export async function getAnsweredQuestionIds(userId: number, questionIds: number[]): Promise<Set<number>> {
+  if (!questionIds.length) return new Set();
+  const { rows } = await pool.query(
+    'SELECT DISTINCT question_id FROM attempts WHERE user_id = $1 AND question_id = ANY($2::int[])',
+    [userId, questionIds]
+  );
+  return new Set(rows.map((r) => r.question_id as number));
 }
 
 // ── Bookmarks ────────────────────────────────────────────────────────────────

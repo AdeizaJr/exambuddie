@@ -4,7 +4,7 @@ import { v4 as uuidv4 } from 'uuid';
 import * as db from '../db';
 import * as redis from '../services/redis';
 import * as referrals from '../services/referrals';
-import { formatExplanation } from '../bot/formatter';
+import { formatExplanation, MAX_SUBJECTS, SUBJECT_MAP, SUBJECT_Q_LIMIT } from '../bot/formatter';
 import { catchAsyncErrors } from './asyncErrors';
 
 const router = catchAsyncErrors(Router());
@@ -36,6 +36,7 @@ function toUnansweredQuestion<T extends { correct_option?: unknown; explanation?
 }
 
 const VALID_OPTIONS = new Set(['A', 'B', 'C', 'D', 'E']);
+const VALID_EXAM_TYPES = new Set<unknown>(['WAEC', 'JAMB', 'NECO', 'ALL']);
 const MAX_EXCLUDE_IDS = 500;
 
 // ── Auth middleware ────────────────────────────────────────────────────────────
@@ -102,27 +103,54 @@ router.get('/me', requireAuth, async (req: Request, res: Response) => {
 });
 
 // ── PUT /api/miniapp/me ────────────────────────────────────────────────────────
+// Checks everything before saving anything. Uses db.updateUser, which refreshes the cached
+// profile. Writing straight to the table left the old one showing for up to a minute.
 router.put('/me', requireAuth, async (req: Request, res: Response) => {
-  const { exam_type, subjects } = req.body;
-  const telegramId = (req as any).telegramId;
-
-  if (exam_type) {
-    await db.query(`UPDATE users SET exam_type = $1 WHERE telegram_id = $2`, [exam_type, telegramId]);
-  }
-  if (subjects && Array.isArray(subjects) && subjects.length > 0) {
-    await db.query(`UPDATE users SET subjects = $1 WHERE telegram_id = $2`, [subjects, telegramId]);
-  }
-
-  const user = await db.getUser(telegramId);
-  res.json(user);
-});
-
-// ── GET /api/miniapp/limit ─────────────────────────────────────────────────────
-router.get('/limit', requireAuth, async (req: Request, res: Response) => {
+  const { exam_type, subjects } = req.body ?? {};
   const user = (req as any).user;
-  const check = await db.checkDailyLimit(user);
-  res.json({ allowed: check.allowed, used: user.daily_count || 0, limit: check.limit });
+  const changes: Record<string, unknown> = {};
+
+  if (exam_type !== undefined) {
+    if (!VALID_EXAM_TYPES.has(exam_type)) return res.status(400).json({ error: 'Invalid exam type' });
+    changes.exam_type = exam_type;
+  }
+
+  if (subjects !== undefined) {
+    const current: string[] = user.subjects || [];
+    const known = (s: unknown) => typeof s === 'string' && (Object.hasOwn(SUBJECT_MAP, s) || current.includes(s));
+    if (!Array.isArray(subjects) || !subjects.length || !subjects.every(known)) {
+      return res.status(400).json({ error: 'Invalid subjects' });
+    }
+    // English is compulsory, same as in the bot
+    const next = [...new Set<string>(['english', ...subjects])];
+    // A student whose trial has ended can have more than the free limit. They can keep or
+    // remove subjects, but not add any until they're back within it.
+    const adding = next.some((s) => s !== 'english' && !current.includes(s));
+    if (user.plan !== 'premium' && next.length > MAX_SUBJECTS && adding) {
+      return res.status(403).json({
+        error: `The free plan allows ${MAX_SUBJECTS} subjects, including English. Get Premium in the bot with /subscribe for more.`,
+      });
+    }
+    changes.subjects = next;
+  }
+
+  if (!Object.keys(changes).length) return res.json(user);
+  res.json(await db.updateUser((req as any).telegramId, changes));
 });
+
+// ── Free plan limit ────────────────────────────────────────────────────────────
+// Same rule and same counter as the bot: SUBJECT_Q_LIMIT answers per subject every
+// SUBJECT_WINDOW_HRS hours, across both.
+function limitReached(res: Response, subject: string, expiresAt: number) {
+  const mins = Math.max(1, Math.ceil((expiresAt - Date.now()) / 60_000));
+  const wait = mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`;
+  const name = Object.hasOwn(SUBJECT_MAP, subject) ? SUBJECT_MAP[subject] : 'this subject';
+  return res.status(429).json({
+    error: `You've used your ${SUBJECT_Q_LIMIT} free ${name} questions. You can answer more in ${wait}, or try another subject. For unlimited questions, use /subscribe in the bot.`,
+    limit: SUBJECT_Q_LIMIT,
+    expiresAt,
+  });
+}
 
 // ── GET /api/miniapp/question ──────────────────────────────────────────────────
 router.get('/question', requireAuth, async (req: Request, res: Response) => {
@@ -130,8 +158,10 @@ router.get('/question', requireAuth, async (req: Request, res: Response) => {
   if (!subject || !examType) return res.status(400).json({ error: 'subject and examType required' });
 
   const user = (req as any).user;
-  const check = await db.checkDailyLimit(user);
-  if (!check.allowed) return res.status(429).json({ error: 'Daily limit reached', limit: check.limit });
+  if (user.plan !== 'premium') {
+    const usage = await redis.getSubjectUsage((req as any).telegramId, String(subject));
+    if (usage.count >= SUBJECT_Q_LIMIT) return limitReached(res, String(subject), usage.expiresAt);
+  }
 
   // Capped so a huge list can't push the query past Postgres's bind-parameter limit.
   // A real session never gets near this; the most recent ids matter most anyway.
@@ -166,20 +196,27 @@ router.post('/answer', requireAuth, async (req: Request, res: Response) => {
   const selected = selectedOption == null || selectedOption === '' ? '' : String(selectedOption).toUpperCase();
   if (selected && !VALID_OPTIONS.has(selected)) return res.status(400).json({ error: 'selectedOption must be A-E' });
 
-  const check = await db.checkDailyLimit(user);
-  if (!check.allowed) return res.status(429).json({ error: 'Daily limit reached', limit: check.limit });
-
-  // Only questions this user was actually served, and each one only once
-  if (!(await redis.claimMiniappServed(telegramId, qid))) {
-    return res.status(409).json({ error: 'This question has already been answered' });
-  }
-
   const { rows } = await db.query(
     `SELECT correct_option, explanation, subject FROM questions WHERE id = $1`,
     [qid]
   );
   if (!rows.length) return res.status(404).json({ error: 'Question not found' });
   const q = rows[0];
+
+  // Only questions this user was actually served, and each one only once
+  if (!(await redis.claimMiniappServed(telegramId, qid))) {
+    return res.status(409).json({ error: 'This question has already been answered' });
+  }
+
+  // Claimed after the question, so sending the same answer twice uses one free answer, not
+  // two. If none are left, the question goes back so it can be answered later.
+  if (user.plan !== 'premium') {
+    const usage = await redis.claimSubjectUsage(telegramId, q.subject, SUBJECT_Q_LIMIT);
+    if (!usage.allowed) {
+      await redis.markMiniappServed(telegramId, [qid]);
+      return limitReached(res, q.subject, usage.expiresAt);
+    }
+  }
   const isCorrect = selected !== '' && selected === q.correct_option;
 
   const quizSessionId = typeof sessionId === 'string' ? sessionId.slice(0, 50) : '';
@@ -204,10 +241,8 @@ router.post('/answer', requireAuth, async (req: Request, res: Response) => {
     }
   }
 
-  if (user.plan !== 'premium') {
-    await db.incrementDailyCount(telegramId);
-    await redis.incrementSubjectUsage(telegramId, q.subject);
-  }
+  // Only a statistic for the admin dashboard: the limit is claimSubjectUsage above
+  if (user.plan !== 'premium') await db.incrementDailyCount(telegramId);
 
   res.json({
     ok: true,
@@ -307,25 +342,41 @@ router.get('/drill', requireAuth, async (req: Request, res: Response) => {
   if (!subject || !topic) return res.status(400).json({ error: 'subject and topic required' });
 
   const user = (req as any).user;
+  if (user.plan !== 'premium') return res.status(403).json({ error: 'Premium required' }); // same as /drill in the bot
   const questions = await db.getQuestionsByTopic(user.exam_type || '', String(subject), String(topic), 10);
   await redis.markMiniappServed((req as any).telegramId, questions.map((q) => q.id));
   res.json(questions.map(toUnansweredQuestion));
 });
 
 // ── GET /api/miniapp/bookmarks ────────────────────────────────────────────────
-// Bookmarks show the answer, so any bookmarked question still waiting to be answered
-// is forfeited first — otherwise bookmark-then-peek would leak the key for live questions.
+// Shows answers only for questions they've already tried. A question they skipped is
+// listed without its answer. Otherwise, bookmarking would reveal answers without using the
+// free limit. If a tried question is waiting to be answered again, it's forfeited first so
+// they can't look up the answer and then get credit for it.
 router.get('/bookmarks', requireAuth, async (req: Request, res: Response) => {
   const user = (req as any).user;
   const questions = await db.getUserBookmarks(user.id);
-  await redis.forfeitMiniappServed((req as any).telegramId, questions.map((q) => q.id));
-  res.json(questions.map(withExplanationHtml));
+  const answered = await db.getAnsweredQuestionIds(user.id, questions.map((q) => q.id));
+  await redis.forfeitMiniappServed((req as any).telegramId, [...answered]);
+  res.json(
+    questions.map((q) =>
+      answered.has(q.id)
+        ? { ...withExplanationHtml(q), answered: true }
+        : { ...toUnansweredQuestion(q), answered: false }
+    )
+  );
 });
 
 // ── POST /api/miniapp/bookmarks/:questionId ───────────────────────────────────
 router.post('/bookmarks/:questionId', requireAuth, async (req: Request, res: Response) => {
   const user = (req as any).user;
-  await db.addBookmark(user.id, parseInt(String(req.params.questionId)));
+  const questionId = Number(req.params.questionId);
+  // Only questions they've been shown: waiting to be answered, or already tried
+  const shown =
+    (await redis.isMiniappServed((req as any).telegramId, questionId)) ||
+    (await db.getAnsweredQuestionIds(user.id, [questionId])).has(questionId);
+  if (!shown) return res.status(403).json({ error: "You can only save questions you've been shown" });
+  await db.addBookmark(user.id, questionId);
   res.json({ ok: true });
 });
 
@@ -355,10 +406,9 @@ router.get('/bookmarks/:questionId/check', requireAuth, async (req: Request, res
 
 // ── GET /api/miniapp/leaderboard ──────────────────────────────────────────────
 router.get('/leaderboard', requireAuth, async (req: Request, res: Response) => {
-  const user = (req as any).user;
   const [entries, myRank] = await Promise.all([
     db.getLeaderboard(),
-    db.getLeaderboardRank(user.id),
+    db.getLeaderboardRank((req as any).telegramId),
   ]);
   // Other students' Telegram ids aren't needed to show a leaderboard, so don't hand them out
   res.json({ entries: entries.map(({ telegram_id: _t, ...e }: any) => e), myRank });
