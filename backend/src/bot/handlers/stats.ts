@@ -3,17 +3,25 @@ import * as db from '../../db';
 import * as fmt from '../formatter';
 import { SUBJECT_MAP, SUBJECT_EMOJI, getRank } from '../formatter';
 import * as payments from '../../services/payments';
+import { User } from '../../types';
 import * as redis from '../../services/redis';
 import { renderProgressCard } from '../../services/shareCard';
 
 const BOT_USERNAME = process.env.BOT_USERNAME || 'ExamBuddieBot';
 
-function isActivePremium(user: any): boolean {
-  return user.plan === 'premium' && !!user.plan_expires_at && new Date(user.plan_expires_at) > new Date();
+// Every route to checkout goes through this. Replies and returns true when the student
+// already has a paid plan and shouldn't pay again yet.
+async function stopIfAlreadyPaid(ctx: any, user: User): Promise<boolean> {
+  const block = await payments.getCheckoutBlock(user);
+  if (!block) return false;
+  await ctx.reply(fmt.alreadyPaidMessage(block), { parse_mode: 'HTML' });
+  return true;
 }
 
-const ALREADY_PREMIUM_MSG =
-  '✅ You already have an active Premium plan! Use /stats to track your progress.\n\nTo switch plans, first cancel your current one with /billing, then /subscribe again.';
+// End date of Premium the student already has, for the "you keep your days" note.
+function currentPremiumEnd(user: User | null): Date | string | null {
+  return user && payments.isActivePremium(user) ? user.plan_expires_at ?? null : null;
+}
 
 export async function handleStats(ctx: any): Promise<void> {
   const user = await db.getUser(ctx.from.id);
@@ -57,10 +65,7 @@ export async function handleStatsFilter(ctx: any): Promise<void> {
 // Called from bot.start() when user arrives via landing page deep link
 export async function handleSubscribeDeepLink(ctx: any, plan: string): Promise<void> {
   const user = await db.upsertUser(ctx);
-  if (isActivePremium(user)) {
-    await ctx.reply(ALREADY_PREMIUM_MSG, { parse_mode: 'HTML' });
-    return;
-  }
+  if (await stopIfAlreadyPaid(ctx, user)) return;
   if (!payments.getPlans()[plan]) {
     await handleSubscribe(ctx);
     return;
@@ -69,7 +74,7 @@ export async function handleSubscribeDeepLink(ctx: any, plan: string): Promise<v
     const { link, txRef } = await payments.createPaymentLink(user, plan);
     const planInfo = payments.getPlans()[plan];
     await ctx.reply(
-      fmt.paymentLinkMessage(link, planInfo.label, txRef),
+      fmt.paymentLinkMessage(link, planInfo.label, txRef, currentPremiumEnd(user)),
       { parse_mode: 'HTML', disable_web_page_preview: false }
     );
   } catch (err: any) {
@@ -80,11 +85,8 @@ export async function handleSubscribeDeepLink(ctx: any, plan: string): Promise<v
 
 export async function handleSubscribe(ctx: any): Promise<void> {
   const user = await db.getUser(ctx.from.id);
-  if (user && isActivePremium(user)) {
-    await ctx.reply(ALREADY_PREMIUM_MSG, { parse_mode: 'HTML' });
-    return;
-  }
-  await ctx.reply(fmt.upgradeMessage(), {
+  if (user && (await stopIfAlreadyPaid(ctx, user))) return;
+  await ctx.reply(fmt.upgradeMessage(currentPremiumEnd(user)), {
     parse_mode: 'HTML',
     reply_markup: fmt.subscribeKeyboard(),
     disable_web_page_preview: true,
@@ -96,17 +98,14 @@ export async function handleSubscribePlan(ctx: any): Promise<void> {
   const plan = ctx.callbackQuery.data.split(':')[1]; // 'monthly' | 'yearly'
   const user = await db.getUser(ctx.from.id);
   if (!user) { await ctx.reply('Something went wrong. Please try /start.'); return; }
-  if (isActivePremium(user)) {
-    await ctx.reply(ALREADY_PREMIUM_MSG, { parse_mode: 'HTML' });
-    return;
-  }
+  if (await stopIfAlreadyPaid(ctx, user)) return;
 
   try {
     const { link, txRef } = await payments.createPaymentLink(user, plan);
     const planInfo = payments.getPlans()[plan];
 
     await ctx.reply(
-      fmt.paymentLinkMessage(link, planInfo.label, txRef),
+      fmt.paymentLinkMessage(link, planInfo.label, txRef, currentPremiumEnd(user)),
       { parse_mode: 'HTML', disable_web_page_preview: false }
     );
   } catch (err: any) {
