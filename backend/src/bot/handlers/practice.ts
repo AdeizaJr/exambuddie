@@ -549,11 +549,14 @@ export async function handleAnswer(ctx: any): Promise<void> {
 }
 
 // Shared by handleNext and handleSkip — picks the next question for a practice
-// session given its subject/topic/year/usedIds filters. Does not touch the
-// session or reply; callers own persisting the result and messaging the user.
-async function pickNextQuestion(ctx: any, session: any, user: User): Promise<{ q: Question | null; pickedSubject: string }> {
+// session given its subject/topic/year/usedIds filters. Does not touch the session.
+// If the free limit is why there's no question, it has already told the student and
+// returns limitReached. Callers must then stop: saying the questions have run out would
+// be wrong, because there are more once the limit resets.
+async function pickNextQuestion(ctx: any, session: any, user: User): Promise<{ q: Question | null; pickedSubject: string; limitReached: boolean }> {
   let q: Question | null = null;
   let pickedSubject = session.subject || '';
+  let limitedSubject: string | null = null;
 
   if (session.practiceSubjects && session.practiceSubjects.length > 1) {
     // Multi-subject: try subjects in random order until one yields a question, skipping any subject that's hit its daily limit
@@ -561,17 +564,21 @@ async function pickNextQuestion(ctx: any, session: any, user: User): Promise<{ q
     for (const subj of shuffled) {
       if (user.plan !== 'premium') {
         const usage = await redis.getSubjectUsage(ctx.from.id, subj);
-        if (usage.count >= fmt.SUBJECT_Q_LIMIT) continue;
+        if (usage.count >= fmt.SUBJECT_Q_LIMIT) {
+          // If several are limited, the message is about the one they were just on
+          if (!limitedSubject || subj === session.subject) limitedSubject = subj;
+          continue;
+        }
       }
       q = await db.getRandomQuestion(session.examType || user.exam_type || '', subj, session.usedIds || [], session.year, session.topic, user.id, session.diagramOnly);
       if (q) { pickedSubject = subj; break; }
     }
-    if (!q) {
-      // Either no questions left or every subject is at its daily limit — report against current subject
-      if (!(await checkSubjectLimit(ctx, user, session.subject || ''))) return { q: null, pickedSubject };
+    // Any subject skipped for its limit may still have questions, so they haven't run out
+    if (!q && limitedSubject && !(await checkSubjectLimit(ctx, user, limitedSubject))) {
+      return { q: null, pickedSubject, limitReached: true };
     }
   } else {
-    if (!(await checkSubjectLimit(ctx, user, session.subject || ''))) return { q: null, pickedSubject };
+    if (!(await checkSubjectLimit(ctx, user, session.subject || ''))) return { q: null, pickedSubject, limitReached: true };
     // Adaptive: when no explicit topic chosen, 60% probability drill a weak topic.
     // Skipped when diagram-only — a random weak topic isn't guaranteed to have diagram
     // questions, and would silently break the filter the user explicitly asked for.
@@ -594,7 +601,7 @@ async function pickNextQuestion(ctx: any, session: any, user: User): Promise<{ q
     }
   }
 
-  return { q, pickedSubject };
+  return { q, pickedSubject, limitReached: false };
 }
 
 // Skip the current question without answering it — bookmarks it for later review
@@ -629,7 +636,8 @@ export async function handleSkip(ctx: any): Promise<void> {
   const skippedQuestion = session.currentQuestion;
   await db.addBookmark(user.id, skippedQuestion.id).catch((err) => console.error('[practice:skip] bookmark failed:', err.message));
 
-  const { q, pickedSubject } = await pickNextQuestion(ctx, session, user);
+  const { q, pickedSubject, limitReached } = await pickNextQuestion(ctx, session, user);
+  if (limitReached) return;
 
   if (!q) {
     const yearStr = session.year ? ` for ${session.year}` : '';
@@ -752,7 +760,8 @@ export async function handleNext(ctx: any): Promise<void> {
     return;
   }
 
-  const { q, pickedSubject } = await pickNextQuestion(ctx, session, user);
+  const { q, pickedSubject, limitReached } = await pickNextQuestion(ctx, session, user);
+  if (limitReached) return;
 
   if (!q) {
     const yearStr = session.year ? ` for ${session.year}` : '';

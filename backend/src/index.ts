@@ -15,6 +15,7 @@ import * as quiz from './bot/handlers/quiz';
 import * as stats from './bot/handlers/stats';
 import * as leaderboard from './bot/handlers/leaderboard';
 import * as challenge from './bot/handlers/challenge';
+import { routeAnswer } from './bot/handlers/answers';
 import * as invite from './bot/handlers/invite';
 import * as support from './bot/handlers/support';
 import * as revision from './bot/handlers/revision';
@@ -219,7 +220,7 @@ bot.on('callback_query', async (ctx: any) => {
   if (data.startsWith('challenge:ready:')) return challenge.handleChallengeReady(ctx);
   if (data.startsWith('challenge:leave:')) return challenge.handleChallengeLeave(ctx);
   if (data === 'challenge:next') return challenge.handleChallengeNext(ctx);
-  if (data === 'challenge:finish') return challenge.handleChallengeFinish(ctx);
+  if (data.startsWith('challenge:finish')) return challenge.handleChallengeFinish(ctx);
   if (data === 'challenge:share') return challenge.handleChallengeShare(ctx);
 
   // Practice
@@ -260,16 +261,7 @@ bot.on('callback_query', async (ctx: any) => {
   if (data === 'practice:change_exam') return onboarding.handleSettingsExam(ctx);
 
   // Answer (shared by practice + quiz + challenge + sr_review)
-  if (data.startsWith('answer:')) {
-    const session = await redis.getSession(ctx.from.id);
-    if (session?.mode === 'challenge') return challenge.handleChallengeAnswer(ctx);
-    if (session?.mode === 'quiz') return quiz.handleQuizAnswer(ctx);
-    if (session?.mode === 'sr_review') {
-      const selected = data.split(':')[1];
-      return sr.handleSRAnswer(ctx, selected);
-    }
-    return practice.handleAnswer(ctx);
-  }
+  if (data.startsWith('answer:')) return routeAnswer(ctx);
 
   // Quiz
   // Mock exam

@@ -2,6 +2,8 @@
 import * as db from '../../db';
 import * as redis from '../../services/redis';
 import * as fmt from '../formatter';
+import { hasValidConsent } from '../../services/consent';
+import { handleStart } from './onboarding';
 
 const BOT_USERNAME = process.env.BOT_USERNAME || 'ExamBuddieBot';
 const LOBBY_SECS = 60;
@@ -128,45 +130,7 @@ export async function handleChallengeCodeInput(ctx: any): Promise<void> {
     return;
   }
 
-  const room = await db.getRoom(code);
-  if (!room) { await ctx.reply('❌ Room not found. Check the code and try again.'); return; }
-  if (room.status === 'ended') { await ctx.reply('❌ This challenge has already ended.'); return; }
-  if (room.status === 'active') { await ctx.reply('❌ This challenge has already started.'); return; }
-
-  const user = await db.getUser(ctx.from.id);
-  if (!user?.exam_type) { await ctx.reply('Please set up your profile first using /start.'); return; }
-
-  const participants = await db.getRoomParticipants(room.id);
-  const alreadyIn = participants.some(p => p.telegram_id === ctx.from.id);
-
-  await db.joinRoom(room.id, ctx.from.id, user.first_name);
-  await redis.clearSession(ctx.from.id);
-  await redis.setSession(ctx.from.id, { step: 'challenge_lobby', roomCode: code });
-
-  const updated = await db.getRoomParticipants(room.id);
-
-  if (!alreadyIn) {
-    for (const p of updated) {
-      if (p.telegram_id !== ctx.from.id) {
-        await ctx.telegram
-          .sendMessage(
-            p.telegram_id,
-            `👤 <b>${fmt.escHtml(user.first_name)}</b> joined the room! (${updated.filter(x => x.ready).length}/${room.max_players} ready)`,
-            { parse_mode: 'HTML' }
-          )
-          .catch(() => {});
-      }
-    }
-  }
-
-  const lobbyExpiresAt = new Date(room.created_at).getTime() + LOBBY_SECS * 1000;
-  const secsLeft = Math.max(0, Math.floor((lobbyExpiresAt - Date.now()) / 1000));
-
-  await ctx.reply(formatLobby(room, updated, secsLeft), {
-    parse_mode: 'HTML',
-    reply_markup: lobbyKeyboard(code, false, false),
-    disable_web_page_preview: true,
-  });
+  await joinLobby(ctx, code, false);
 }
 
 export async function handleChallengeSubject(ctx: any): Promise<void> {
@@ -304,10 +268,9 @@ async function createAndNotifyDuel(ctx: any, session: any, expected: number): Pr
     return;
   }
 
-  await db.joinRoom(room.id, ctx.from.id, user.first_name);
-  await db.setParticipantReady(room.id, ctx.from.id);
+  await db.joinRoom(room.id, ctx.from.id, user.first_name, true);
   await redis.clearSession(ctx.from.id);
-  await redis.setSession(ctx.from.id, { step: 'challenge_lobby', roomCode: room.code });
+  await redis.setSession(ctx.from.id, { step: 'challenge_lobby', roomCode: room.code, roomId: room.id });
 
   const participants = await db.getRoomParticipants(room.id);
   await ctx.reply(formatLobby(room, participants, LOBBY_SECS), {
@@ -403,11 +366,10 @@ export async function handleChallengeExpected(ctx: any): Promise<void> {
   }
 
   // Auto-join and auto-ready the creator
-  await db.joinRoom(room.id, ctx.from.id, user.first_name);
-  await db.setParticipantReady(room.id, ctx.from.id);
+  await db.joinRoom(room.id, ctx.from.id, user.first_name, true);
 
   await redis.clearSession(ctx.from.id);
-  await redis.setSession(ctx.from.id, { step: 'challenge_lobby', roomCode: room.code });
+  await redis.setSession(ctx.from.id, { step: 'challenge_lobby', roomCode: room.code, roomId: room.id });
 
   const participants = await db.getRoomParticipants(room.id);
   await ctx.editMessageText(formatLobby(room, participants, LOBBY_SECS), {
@@ -428,7 +390,7 @@ function scheduleAutoStart(telegram: any, room: db.PracticeRoom): void {
       if (!fresh || fresh.status !== 'waiting') return; // already started or ended
       const participants = await db.getRoomParticipants(fresh.id);
       if (participants.length === 0) { await db.endRoom(fresh.id); return; }
-      await startChallenge(telegram, fresh, participants);
+      await startChallenge(telegram, fresh);
     } catch (e) {
       console.error('[challenge] auto-start error:', e);
     }
@@ -437,33 +399,49 @@ function scheduleAutoStart(telegram: any, room: db.PracticeRoom): void {
 
 // ── Join via deep link ────────────────────────────────────────────────────────
 
+// Opening the link marks the player ready, same as the creator when they make the room.
 export async function handleChallengeJoin(ctx: any, code: string): Promise<void> {
-  const firstName = ctx.from.first_name || ctx.from.username || 'Player';
+  await joinLobby(ctx, code.trim().toUpperCase(), true);
+}
+
+// Joining by link and by typed code.
+async function joinLobby(ctx: any, code: string, ready: boolean): Promise<void> {
+  // Checked first, so nothing about someone who hasn't signed up is saved in the room.
+  // (Account deletion can't remove it, because it has no account to look up.)
+  const user = await db.getUser(ctx.from.id);
+  if (!user?.exam_type || !hasValidConsent(user)) {
+    await redis.clearSession(ctx.from.id);
+    await ctx.reply(
+      "👋 You need to finish signing up before you can join a challenge. It only takes a minute!\n\nThen open the invite link again. If the challenge has already started, ask your friend for a new one."
+    );
+    return handleStart(ctx);
+  }
 
   const room = await db.getRoom(code);
   if (!room) { await ctx.reply('❌ Room not found. Check the code and try again.'); return; }
   if (room.status === 'ended') { await ctx.reply('❌ This challenge has already ended.'); return; }
-  if (room.status === 'active') { await ctx.reply('❌ This challenge has already started.'); return; }
 
+  const firstName = ctx.from.first_name || user.first_name;
+  const outcome = room.status === 'waiting' ? await db.joinRoom(room.id, ctx.from.id, firstName, ready) : 'closed';
+  if (outcome === 'closed') { await ctx.reply('❌ This challenge has already started.'); return; }
+  if (outcome === 'full') {
+    await ctx.reply(`❌ This room is full (${room.max_players} players). Ask your friend to create a bigger one.`);
+    return;
+  }
+
+  // The game may have started since they joined. If so, startChallenge has already set up
+  // their session (or is about to), and this must not replace it with the lobby.
   const participants = await db.getRoomParticipants(room.id);
-  const alreadyIn = participants.some(p => p.telegram_id === ctx.from.id);
+  const isCreator = ctx.from.id === room.creator_telegram_id;
+  await redis.setLobbySession(ctx.from.id, { step: 'challenge_lobby', roomCode: code, roomId: room.id });
 
-  // Joining a room auto-readies the player, same as the creator on room creation —
-  // no separate "Mark Ready" tap required.
-  await db.joinRoom(room.id, ctx.from.id, firstName);
-  await db.setParticipantReady(room.id, ctx.from.id);
-  await redis.clearSession(ctx.from.id);
-  await redis.setSession(ctx.from.id, { step: 'challenge_lobby', roomCode: code });
-
-  const updated = await db.getRoomParticipants(room.id);
-
-  if (!alreadyIn) {
-    for (const p of updated) {
+  if (outcome === 'joined') {
+    for (const p of participants) {
       if (p.telegram_id !== ctx.from.id) {
         await ctx.telegram
           .sendMessage(
             p.telegram_id,
-            `👤 <b>${fmt.escHtml(firstName)}</b> joined the room! (${updated.filter(x => x.ready).length}/${room.max_players} ready)`,
+            `👤 <b>${fmt.escHtml(firstName)}</b> joined the room! (${participants.filter(x => x.ready).length}/${room.max_players} ready)`,
             { parse_mode: 'HTML' }
           )
           .catch(() => {});
@@ -473,17 +451,17 @@ export async function handleChallengeJoin(ctx: any, code: string): Promise<void>
 
   const lobbyExpiresAt = new Date(room.created_at).getTime() + LOBBY_SECS * 1000;
   const secsLeft = Math.max(0, Math.floor((lobbyExpiresAt - Date.now()) / 1000));
+  const isReady = participants.some(p => p.telegram_id === ctx.from.id && p.ready);
 
-  await ctx.reply(formatLobby(room, updated, secsLeft), {
+  await ctx.reply(formatLobby(room, participants, secsLeft), {
     parse_mode: 'HTML',
-    reply_markup: lobbyKeyboard(code, true, ctx.from.id === room.creator_telegram_id),
+    reply_markup: lobbyKeyboard(code, isReady, isCreator),
     disable_web_page_preview: true,
   });
 
   // Auto-start if all expected players are now ready (mirrors handleChallengeReady).
-  const readyCount = updated.filter(p => p.ready).length;
-  if (readyCount >= room.max_players) {
-    await startChallenge(ctx.telegram, room, updated);
+  if (participants.filter(p => p.ready).length >= room.max_players) {
+    await startChallenge(ctx.telegram, room);
   }
 }
 
@@ -491,13 +469,23 @@ export async function handleChallengeJoin(ctx: any, code: string): Promise<void>
 
 export async function handleChallengeReady(ctx: any): Promise<void> {
   const code = ctx.callbackQuery.data.split(':')[2];
-  await ctx.answerCbQuery('✅ You\'re ready!');
 
   const room = await db.getRoom(code);
-  if (!room || room.status !== 'waiting') return;
+  if (!room || room.status !== 'waiting') {
+    await ctx.answerCbQuery('This challenge has already started or ended.', { show_alert: true });
+    return;
+  }
 
-  await db.setParticipantReady(room.id, ctx.from.id);
+  // Only announce it if this tap changed something: not a second tap, or someone who
+  // isn't in the room
+  const changed = await db.setParticipantReady(room.id, ctx.from.id);
   const participants = await db.getRoomParticipants(room.id);
+  if (!changed) {
+    const inRoom = participants.some(p => p.telegram_id === ctx.from.id);
+    await ctx.answerCbQuery(inRoom ? "✅ You're already ready!" : "You're not in this room.", { show_alert: !inRoom });
+    return;
+  }
+  await ctx.answerCbQuery("✅ You're ready!");
 
   const lobbyExpiresAt = new Date(room.created_at).getTime() + LOBBY_SECS * 1000;
   const secsLeft = Math.max(0, Math.floor((lobbyExpiresAt - Date.now()) / 1000));
@@ -520,7 +508,7 @@ export async function handleChallengeReady(ctx: any): Promise<void> {
   // Auto-start if all expected players are ready
   const readyCount = participants.filter(p => p.ready).length;
   if (readyCount >= room.max_players) {
-    await startChallenge(ctx.telegram, room, participants);
+    await startChallenge(ctx.telegram, room);
   }
 }
 
@@ -540,8 +528,7 @@ export async function handleChallengeStartNow(ctx: any): Promise<void> {
   }
 
   await ctx.answerCbQuery('⚡ Starting now!');
-  const participants = await db.getRoomParticipants(room.id);
-  await startChallenge(ctx.telegram, room, participants);
+  await startChallenge(ctx.telegram, room);
 }
 
 // ── Lobby: Leave ─────────────────────────────────────────────────────────────
@@ -557,18 +544,29 @@ export async function handleChallengeCopyLink(ctx: any): Promise<void> {
 
 export async function handleChallengeLeave(ctx: any): Promise<void> {
   const code = ctx.callbackQuery.data.split(':')[2];
+
+  // The lobby message stays in the chat, so this button can be tapped during or after the
+  // game. It only works in the lobby. Otherwise, a creator tapping an old one would end
+  // the game for everyone.
+  const room = await db.getRoom(code);
+  const outcome = room ? await db.leaveRoom(room.id, ctx.from.id) : 'closed';
+  if (!room || outcome === 'closed') {
+    await ctx.answerCbQuery('This challenge has already started or ended.', { show_alert: true });
+    return;
+  }
+  if (outcome === 'not_in') {
+    await ctx.answerCbQuery("You're not in this room.", { show_alert: true });
+    return;
+  }
   await ctx.answerCbQuery();
 
-  const room = await db.getRoom(code);
-  if (!room) return;
-
-  await db.query('DELETE FROM room_participants WHERE room_id = $1 AND telegram_id = $2', [room.id, ctx.from.id]);
-  await redis.clearSession(ctx.from.id);
+  // Leave anything else they've started since, such as practice, alone
+  const session = await redis.getSession(ctx.from.id);
+  if (session?.step === 'challenge_lobby' && session.roomCode === code) await redis.clearSession(ctx.from.id);
   await ctx.editMessageText('👋 You left the room.');
   await ctx.reply('Use the menu below to get started 👇', { reply_markup: fmt.persistentMenuKeyboard() });
 
-  if (ctx.from.id === room.creator_telegram_id) {
-    if (!(await db.endRoom(room.id))) return; // already ended by a concurrent process
+  if (outcome === 'cancelled') {
     const remaining = await db.getRoomParticipants(room.id);
     for (const p of remaining) {
       await ctx.telegram.sendMessage(p.telegram_id, '❌ The room creator left. Challenge cancelled.').catch(() => {});
@@ -592,11 +590,14 @@ export async function handleChallengeLeave(ctx: any): Promise<void> {
 
 // ── Start challenge ───────────────────────────────────────────────────────────
 
-async function startChallenge(telegram: any, room: db.PracticeRoom, participants: db.RoomParticipant[]): Promise<void> {
+async function startChallenge(telegram: any, room: db.PracticeRoom): Promise<void> {
   // If two overlapping cron ticks (or the cron and a manual "all ready" trigger) both
   // pick up the same lobby-expired room, only the one whose UPDATE actually matched
   // 'waiting' should send "Challenge starting!" to every participant.
   if (!(await db.startRoom(room.id))) return;
+  // Read after starting, since nobody can join or leave from here. A list from before could
+  // miss someone who had just joined, leaving them in the game without any questions.
+  const participants = await db.getRoomParticipants(room.id);
   const endTime = Date.now() + room.time_limit_secs * 1000;
   const mins = Math.floor(room.time_limit_secs / 60);
 
@@ -608,6 +609,7 @@ async function startChallenge(telegram: any, room: db.PracticeRoom, participants
       questionIds: room.question_ids,
       currentQIdx: 0,
       endTime,
+      taggedButtons: true,
     });
 
     await telegram
@@ -638,7 +640,7 @@ async function sendChallengeQuestion(
     fmt.formatQuestion(question, qIdx + 1, room.num_questions, 'challenge') +
     fmt.answerOptions(question) +
     `\n\n${timeStr}`;
-  const keyboard = fmt.answerKeyboard(!!question.option_e);
+  const keyboard = challengeAnswerKeyboard(room.id, qIdx, !!question.option_e);
 
   const imageUrl = question.image_url?.startsWith('/')
     ? `${process.env.APP_URL || ''}${question.image_url}`
@@ -657,42 +659,71 @@ async function sendChallengeQuestion(
 
 // ── Answer ────────────────────────────────────────────────────────────────────
 
-export async function handleChallengeAnswer(ctx: any): Promise<void> {
-  const selected = ctx.callbackQuery.data.split(':')[1];
-  const session = await redis.getSession(ctx.from.id);
-  if (!session || session.mode !== 'challenge') return;
+// Challenge answer buttons say which room and question they're for ("answer:A:c:12:0").
+// Old messages keep their buttons, and without this an old one answered whichever question
+// the player was on.
+function challengeAnswerKeyboard(roomId: number, qIdx: number, hasOptionE: boolean) {
+  const { inline_keyboard } = fmt.answerKeyboard(hasOptionE);
+  return {
+    inline_keyboard: inline_keyboard.map((row) =>
+      row.map((b: any) => ({ ...b, callback_data: `${b.callback_data}:c:${roomId}:${qIdx}` }))
+    ),
+  };
+}
 
-  await ctx.answerCbQuery();
+export function isChallengeAnswer(data: string): boolean {
+  return /^answer:[A-E]:c:\d+:\d+$/.test(data);
+}
+
+const OLD_BUTTON = 'That button is from an earlier question or game. Use the latest one below.';
+
+export async function handleChallengeAnswer(ctx: any): Promise<void> {
+  const data: string = ctx.callbackQuery.data;
+  const [, selected, , tagRoom, tagIdx] = data.split(':');
+  const tag = isChallengeAnswer(data) ? { roomId: Number(tagRoom), qIdx: Number(tagIdx) } : null;
+  const isOld = () => ctx.answerCbQuery(OLD_BUTTON, { show_alert: true });
+
+  const session = await redis.getSession(ctx.from.id);
+  if (!session || session.mode !== 'challenge') return isOld();
+  // A button without a tag is from another mode, unless this game started before buttons
+  // had tags (i.e. it was already running when that change was deployed).
+  if (tag ? tag.roomId !== session.roomId : session.taggedButtons) return isOld();
 
   if (Date.now() > session.endTime) {
+    await ctx.answerCbQuery("⏰ Time's up!");
     await finishParticipant(ctx, session);
     return;
   }
 
-  const room = await db.getRoomById(session.roomId);
-  if (!room || room.status === 'ended') { await redis.clearSession(ctx.from.id); return; }
-
-  const question = await db.getQuestionById(session.questionIds[session.currentQIdx]);
-  if (!question) return;
-
-  // Two taps landing close enough that both read currentQIdx above before either write
-  // below completes — recordChallengeAnswer does an atomic SQL increment, so unlike a
-  // Redis race this genuinely double-counts: current_q_idx/total_answered both actually
-  // advance, silently skipping the user a question ahead in the live duel.
-  if (!(await redis.acquireActionLock(ctx.from.id, 'challenge:answer'))) return;
-
-  const isCorrect = selected === question.correct_option;
-  const [, streakResult] = await Promise.all([
-    db.recordChallengeAnswer(room.id, ctx.from.id, isCorrect),
-    db.updateStreak(ctx.from.id),
+  const [room, player] = await Promise.all([
+    db.getRoomById(session.roomId),
+    db.getRoomParticipant(session.roomId, ctx.from.id),
   ]);
+  if (!room || room.status === 'ended' || !player) {
+    await ctx.answerCbQuery('This challenge has ended.', { show_alert: true });
+    await redis.clearSession(ctx.from.id);
+    return;
+  }
 
-  const nextIdx = session.currentQIdx + 1;
-  const isLast = nextIdx >= room.num_questions;
-  await redis.updateSession(ctx.from.id, { currentQIdx: nextIdx });
+  // The database, not the session, decides which question they're on
+  const qIdx = tag ? tag.qIdx : player.current_q_idx;
+  if (qIdx !== player.current_q_idx) return isOld();
+  const question = await db.getQuestionById(room.question_ids[qIdx]);
+  if (!question) return isOld();
+
+  // Only counts if they're still on this question, so no lock is needed. The 2-second lock
+  // used before also dropped real answers from fast players.
+  const isCorrect = selected === question.correct_option;
+  const updated = await db.recordChallengeAnswer(room.id, ctx.from.id, qIdx, isCorrect);
+  if (!updated) return isOld();
+  await ctx.answerCbQuery();
+
+  const streakResult = await db.updateStreak(ctx.from.id);
+  const isLast = updated.current_q_idx >= room.num_questions;
+  await redis.updateSession(ctx.from.id, { currentQIdx: updated.current_q_idx });
 
   const afterKb = isLast
-    ? { inline_keyboard: [[{ text: '🏁 Finish', callback_data: 'challenge:finish' }]] }
+    ? { inline_keyboard: [[finishButton(room.id)]] }
     : { inline_keyboard: [[{ text: '➡️ Next Question', callback_data: 'challenge:next' }]] };
 
   await ctx.reply(fmt.correctAnswer(question, selected), { parse_mode: 'HTML', reply_markup: afterKb });
@@ -706,29 +737,50 @@ export async function handleChallengeAnswer(ctx: any): Promise<void> {
   }
 }
 
+function finishButton(roomId: number) {
+  return { text: '🏁 Finish', callback_data: `challenge:finish:${roomId}` };
+}
+
 export async function handleChallengeNext(ctx: any): Promise<void> {
   const session = await redis.getSession(ctx.from.id);
-  if (!session || session.mode !== 'challenge') return;
+  if (!session || session.mode !== 'challenge') {
+    await ctx.answerCbQuery(OLD_BUTTON, { show_alert: true });
+    return;
+  }
   await ctx.answerCbQuery();
-
-  // A double-tap re-sends the same next question twice — not data-corrupting since
-  // this handler doesn't itself advance currentQIdx, but a duplicate message is annoying.
-  if (!(await redis.acquireActionLock(ctx.from.id, 'challenge:next'))) return;
 
   if (Date.now() > session.endTime) {
     await finishParticipant(ctx, session);
     return;
   }
 
-  const room = await db.getRoomById(session.roomId);
-  if (!room || room.status === 'ended') { await redis.clearSession(ctx.from.id); return; }
+  const [room, player] = await Promise.all([
+    db.getRoomById(session.roomId),
+    db.getRoomParticipant(session.roomId, ctx.from.id),
+  ]);
+  if (!room || room.status === 'ended' || !player) { await redis.clearSession(ctx.from.id); return; }
 
-  await sendChallengeQuestion(ctx.telegram, ctx.from.id, room, session.currentQIdx, session.endTime);
+  if (player.current_q_idx >= room.num_questions) {
+    await ctx.reply("You've answered every question!", { reply_markup: { inline_keyboard: [[finishButton(room.id)]] } });
+    return;
+  }
+
+  // Stops a double tap sending the same question twice. It's per question, so it doesn't
+  // hold up a player who answers quickly and moves on.
+  if (!(await redis.acquireActionLock(ctx.from.id, `challenge:next:${room.id}:${player.current_q_idx}`))) return;
+
+  await sendChallengeQuestion(ctx.telegram, ctx.from.id, room, player.current_q_idx, session.endTime);
 }
 
 export async function handleChallengeFinish(ctx: any): Promise<void> {
   const session = await redis.getSession(ctx.from.id);
-  if (!session || session.mode !== 'challenge') return;
+  // Finish buttons say which room they're for, so an old one can't end a new game
+  const tagRoom = ctx.callbackQuery.data.split(':')[2];
+  const matches = tagRoom ? Number(tagRoom) === session?.roomId : !session?.taggedButtons;
+  if (!session || session.mode !== 'challenge' || !matches) {
+    await ctx.answerCbQuery(OLD_BUTTON, { show_alert: true });
+    return;
+  }
   await ctx.answerCbQuery();
   await finishParticipant(ctx, session);
 }
@@ -845,8 +897,8 @@ Practice free at @${BOT_USERNAME}`;
 
 // ── Cron helpers ──────────────────────────────────────────────────────────────
 
-export async function startChallengeCron(telegram: any, room: db.PracticeRoom, participants: db.RoomParticipant[]): Promise<void> {
-  await startChallenge(telegram, room, participants);
+export async function startChallengeCron(telegram: any, room: db.PracticeRoom): Promise<void> {
+  await startChallenge(telegram, room);
 }
 
 export async function endExpiredRoom(telegram: any, room: db.PracticeRoom): Promise<void> {

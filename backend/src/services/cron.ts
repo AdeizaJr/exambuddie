@@ -81,7 +81,7 @@ export default function startCrons(rawBot: any): void {
         const participants = await db.getRoomParticipants(room.id);
         if (participants.length === 0) { await db.endRoom(room.id); continue; }
         const { startChallengeCron } = await import('../bot/handlers/challenge');
-        await startChallengeCron(bot.telegram, room, participants);
+        await startChallengeCron(bot.telegram, room);
       }
       // End active rooms whose overall time has expired
       const expired = await db.getExpiredActiveRooms();

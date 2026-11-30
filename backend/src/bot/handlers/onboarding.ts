@@ -6,6 +6,7 @@ import * as practice from './practice';
 import * as quiz from './quiz';
 import { maybeAskPhone } from './phone';
 import { TRIAL_LABEL } from '../../services/trial';
+import { hasValidConsent } from '../../services/consent';
 import { deleteAccount, BillingNotCancelledError } from '../../services/accountDeletion';
 
 export async function handleStart(ctx: any): Promise<void> {
@@ -49,14 +50,6 @@ export async function handleStart(ctx: any): Promise<void> {
     parse_mode: 'HTML',
     reply_markup: fmt.consentKeyboard(),
   });
-}
-
-// NDPA s.31 treats anyone under 18 as a child, so their consent only counts once a
-// parent or guardian has agreed too.
-function hasValidConsent(user: any): boolean {
-  if (!user.consent_given_at) return false;
-  if (user.age_group === 'adult') return true;
-  return user.age_group === 'under18' && !!user.guardian_consent_at;
 }
 
 // After consent: existing users go back to their normal greeting, new users start setup

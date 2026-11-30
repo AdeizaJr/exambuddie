@@ -94,6 +94,28 @@ export const setSession = async (telegramId: number | string, data: any): Promis
   await setJson(`session:${telegramId}`, data, SESSION_TTL_SECS);
 };
 
+// Saves a lobby session, unless this room's game has already started for them. Joining and
+// starting can happen at the same moment, and replacing the game's session would leave the
+// player unable to answer. Done in one step inside Redis so the two can't overlap.
+const SET_LOBBY_SESSION = `
+local raw = redis.call('GET', KEYS[1])
+if raw then
+  local ok, s = pcall(cjson.decode, raw)
+  if ok and type(s) == 'table' and s.mode == 'challenge' and tostring(s.roomId) == ARGV[3] then return 0 end
+end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+return 1
+`;
+export const setLobbySession = async (
+  telegramId: number | string,
+  data: { step: string; roomCode: string; roomId: number }
+): Promise<void> => {
+  await client.eval(SET_LOBBY_SESSION, {
+    keys: [`session:${telegramId}`],
+    arguments: [JSON.stringify(data), String(SESSION_TTL_SECS), String(data.roomId)],
+  });
+};
+
 export const clearSession = async (telegramId: number | string): Promise<void> => {
   await client.del(`session:${telegramId}`);
 };
