@@ -36,7 +36,7 @@ req(B + '/dist/src/api/server.js')
         '/api/admin/login',
         json('POST', { username: 'audit-nosuchuser', password: 'x' })
       );
-      await t('health after DB failure', 200, '/health');
+      await t('still running, and health reports the DB failure', 503, '/health');
       console.log(bad ? `${bad} FAILED` : 'ALL PASSED');
       process.exit(bad ? 1 : 0);
     }

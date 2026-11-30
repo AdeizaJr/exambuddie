@@ -5,6 +5,13 @@ const client: RedisClientType = createClient({ url: process.env.REDIS_URL });
 client.on('error', (err) => console.error('[redis] client error:', err.message));
 client.connect().catch((err) => console.error('[redis] failed to connect:', err.message));
 
+// For health checks. While disconnected, the client saves commands to send later, so this
+// fails straight away instead of adding to them.
+export const ping = async (): Promise<void> => {
+  if (!client.isReady) throw new Error('Redis is not connected');
+  await client.ping();
+};
+
 const SUBJECT_WINDOW_SECS = 6 * 60 * 60; // 6 hours
 const SESSION_TTL_SECS = 6 * 60 * 60; // abandoned sessions/quizzes expire after 6 hours
 const BURST_WINDOW_SECS = 3;

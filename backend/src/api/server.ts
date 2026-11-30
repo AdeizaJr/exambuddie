@@ -10,6 +10,7 @@ import * as db from '../db';
 import * as redis from '../services/redis';
 import * as outreach from '../services/outreach';
 import { deleteAccount, BillingNotCancelledError } from '../services/accountDeletion';
+import { checkHealth } from '../services/health';
 import * as fmt from '../bot/formatter';
 import miniappRouter from './miniapp';
 import { catchAsyncErrors, apiErrorHandler } from './asyncErrors';
@@ -162,11 +163,17 @@ export default function createServer(bot: any) {
   });
 
   // ── Health check ────────────────────────────────────────────────────────────
-  app.get('/health', (_req: Request, res: Response) => {
-    res.json({
-      status: 'ok',
+  // For uptime monitors: 503 when Postgres or Redis isn't answering. Railway only calls a
+  // health check while deploying, and none is set. Don't use this to restart the app: a
+  // restart can't fix Postgres or Redis, and a short drop recovers by itself.
+  app.get('/health', async (_req: Request, res: Response) => {
+    const { healthy, checks } = await checkHealth();
+    res.set('Cache-Control', 'no-store');
+    res.status(healthy ? 200 : 503).json({
+      status: healthy ? 'ok' : 'degraded',
       service: 'ExamBuddie Bot',
       ts: new Date().toISOString(),
+      checks,
     });
   });
 
