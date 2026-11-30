@@ -11,6 +11,7 @@ import * as redis from '../services/redis';
 import * as outreach from '../services/outreach';
 import * as fmt from '../bot/formatter';
 import miniappRouter from './miniapp';
+import { catchAsyncErrors, apiErrorHandler } from './asyncErrors';
 import { comparePassword, hashPassword, signToken, verifyToken } from '../services/auth';
 import { getPricing, updatePricing, getPricingHistory, PricingSettings } from '../services/pricing';
 
@@ -90,7 +91,7 @@ export default function createServer(bot: any) {
     }
   }
 
-  const app = express();
+  const app = catchAsyncErrors(express());
 
   // Railway's edge proxy sits in front of us (one hop). Without this, req.ip is the proxy's
   // address, so every user shares one rate-limit bucket and audit logs record Railway's IP.
@@ -409,6 +410,8 @@ export default function createServer(bot: any) {
     if (typeof username !== 'string' || typeof password !== 'string' || !username || !password) {
       return res.status(400).json({ error: 'username and password are required' });
     }
+    // Postgres text can't hold a NUL character, so no real username contains one
+    if (username.includes('\0')) return res.status(400).json({ error: 'Invalid username' });
 
     if (await redis.isAdminLoginLocked(username)) {
       await db.logAudit(username, 'admin.login_locked', { ip: req.ip }).catch(() => {});
@@ -923,10 +926,18 @@ export default function createServer(bot: any) {
   });
 
   // ── DELETE /api/admin/questions/:id ────────────────────────────────────────
-  app.delete('/api/admin/questions/:id', adminAuth, async (req: Request, res: Response) => {
-    const { rows } = await db.query(`DELETE FROM questions WHERE id = $1 RETURNING id`, [
-      req.params.id,
-    ]);
+  app.delete('/api/admin/questions/:id', adminAuth, requireNumericId, async (req: Request, res: Response) => {
+    let rows: any[];
+    try {
+      ({ rows } = await db.query(`DELETE FROM questions WHERE id = $1 RETURNING id`, [req.params.id]));
+    } catch (err: any) {
+      // 23503 = other rows still point at it (student answers or flags). Deleting those
+      // would rewrite students' history, so the question has to be deactivated instead.
+      if (err.code !== '23503') throw err;
+      return res.status(409).json({
+        error: 'This question has student answers or reports, so it can\'t be deleted. Deactivate it instead.',
+      });
+    }
     if (rows.length === 0) return res.status(404).json({ error: 'Question not found' });
     await db.logAudit((req as any).admin.username, 'question.delete', { targetType: 'question', targetId: rows[0].id, ip: req.ip }).catch(() => {});
     res.json({ ok: true, deleted: rows[0].id });
@@ -1918,6 +1929,9 @@ export default function createServer(bot: any) {
     }
     res.json({ distribution: tierCounts, total: rows.length });
   });
+
+  // Must stay after every route above
+  app.use(apiErrorHandler);
 
   return app;
 }

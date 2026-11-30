@@ -336,8 +336,10 @@ export async function getManageLink(subscriptionCode: string): Promise<string> {
 }
 
 // Verify Paystack webhook signature (HMAC-SHA512 over raw body, signed with the secret key)
-export function verifyWebhook(signature: string | string[] | undefined, rawBody: string | Buffer): boolean {
-  if (!signature) return false;
+export function verifyWebhook(signature: string | string[] | undefined, rawBody: string | Buffer | undefined): boolean {
+  // rawBody is only captured for JSON requests, so it's missing when there's no JSON body.
+  // Paystack always sends one.
+  if (!signature || !rawBody) return false;
   const secret = process.env.PAYSTACK_SECRET_KEY;
   // Without this, an unset secret would compute the HMAC with an empty key — a value
   // anyone could reproduce — instead of failing closed.
