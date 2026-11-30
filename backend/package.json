@@ -13,6 +13,8 @@
   },
   "scripts": {
     "build": "tsc",
+    "test": "npm run build && node tests/run.js",
+    "test:screens": "node tests/miniapp-screens.js",
     "build:miniapp": "cd ../miniapp && npm run build && rm -rf ../backend/dist/miniapp && cp -r dist ../backend/dist/miniapp",
     "build:all": "npm run build:miniapp && npm run build",
     "prestart": "ts-node scripts/migrate.ts && ts-node scripts/importDidYouKnow.ts",
