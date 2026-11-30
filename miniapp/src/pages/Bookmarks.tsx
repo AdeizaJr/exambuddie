@@ -82,12 +82,18 @@ export default function Bookmarks() {
                 </button>
               </div>
               <p className="text-sm text-[var(--tg-text)] leading-relaxed line-clamp-3">{q.question_text}</p>
-              <div className="mt-2 flex items-center gap-1.5">
-                <span className="text-xs font-bold text-green-700 bg-green-50 border border-green-200 rounded-md px-2 py-0.5">
-                  {q.correct_option}
-                </span>
-                <span className="text-xs text-[var(--tg-hint)]">correct answer</span>
-              </div>
+              {q.correct_option ? (
+                <div className="mt-2 flex items-center gap-1.5">
+                  <span className="text-xs font-bold text-green-700 bg-green-50 border border-green-200 rounded-md px-2 py-0.5">
+                    {q.correct_option}
+                  </span>
+                  <span className="text-xs text-[var(--tg-hint)]">correct answer</span>
+                </div>
+              ) : (
+                <p className="mt-2 text-xs text-[var(--tg-hint)]">
+                  🔒 Try this question first to see the answer. To practise saved questions, use /bookmarks in the bot.
+                </p>
+              )}
               {q.explanation && (
                 <>
                   <button

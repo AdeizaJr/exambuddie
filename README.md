@@ -55,14 +55,14 @@ npm run dev                  # development (long polling)
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | Admin dashboard login |
 | `JWT_SECRET` | Admin session signing |
 | `ALLOWED_ORIGINS` | Comma-separated CORS origins (miniapp + admin-ui URLs) |
-| `FREE_DAILY_LIMIT` | Max questions per day for free users (default: 5) |
 | `SUPPORT_CHAT_ID` | Telegram chat/group ID to receive bug reports (optional) |
 | `ZOHO_SMTP_USER` | Zoho Mail address e.g. `hello@exambuddie.app` |
 | `ZOHO_SMTP_PASS` | Zoho app-specific password |
 | `ZOHO_SMTP_TO` | Inbox that receives support emails (defaults to `ZOHO_SMTP_USER`) |
 
-> Pricing and the free daily question limit are **no longer env vars** — they live in the `settings`
-> DB table, seeded by `npm run migrate`, and are editable from the admin dashboard's Pricing page.
+> Pricing is **not set with env vars**. It lives in the `settings` DB table, seeded by `npm run migrate`,
+> and is editable from the admin dashboard's Pricing page. The free limit (5 questions per subject every
+> 6 hours, shared by the bot and mini app) is `SUBJECT_Q_LIMIT` in `backend/src/bot/formatter.ts`.
 
 ### Testing Paystack webhooks locally (ngrok)
 
@@ -170,7 +170,7 @@ If `API_URL` is unset, the pricing section and Terms page fall back to hardcoded
 | Feature | Free | Premium |
 |---------|------|---------|
 | 5-day Premium trial on first signup | ✅ | — |
-| Questions per day | 5 (configurable) | Unlimited |
+| Questions | 5 per subject every 6 hours | Unlimited |
 | Practice mode (with year picker 2010–2026) | ✅ | ✅ |
 | Multi-subject practice session | ❌ | ✅ |
 | CBT mode (50Q, 60 min) | ❌ | ✅ |

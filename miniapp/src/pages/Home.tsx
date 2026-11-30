@@ -82,6 +82,7 @@ export default function Home() {
             iconBg="bg-emerald-500"
             title="Drill"
             desc="Target weak topics"
+            badge={user?.plan !== 'premium' ? '💎' : undefined}
             onClick={() => nav('/practice?mode=drill')}
           />
           <ActionCard

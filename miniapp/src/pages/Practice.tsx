@@ -48,14 +48,22 @@ export default function Practice() {
   const [drillIndex, setDrillIndex] = useState(0);
   const [bookmarked, setBookmarked] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  // Why we had to stop, e.g. the free limit is used up. Replaces the question.
+  const [notice, setNotice] = useState('');
 
   useEffect(() => {
     api.getMe().then(setUser).catch(() => {});
   }, []);
 
+  function showError(e: unknown) {
+    haptic('error');
+    setNotice(e instanceof Error ? e.message : 'Something went wrong. Please try again.');
+  }
+
   // Sends the answer ('' = timed out) and merges the server's correct option and
-  // explanation into the question, which arrived without them. Returns whether it was right.
-  async function gradeAnswer(q: Question, opt: string): Promise<boolean> {
+  // explanation into the question, which arrived without them. Returns whether it was right,
+  // or null if it couldn't be graded, so it must not be scored.
+  async function gradeAnswer(q: Question, opt: string): Promise<boolean | null> {
     setSubmitting(true);
     try {
       const r = await api.submitAnswer({ questionId: q.id, selectedOption: opt || null, sessionId, timeTakenMs: 0 });
@@ -63,8 +71,9 @@ export default function Practice() {
         ? { ...cur, correct_option: r.correct, explanation: r.explanation ?? undefined, explanation_html: r.explanation_html }
         : cur);
       return r.isCorrect;
-    } catch {
-      return false;
+    } catch (e) {
+      showError(e);
+      return null;
     } finally {
       setSubmitting(false);
     }
@@ -74,9 +83,12 @@ export default function Practice() {
     if (!question) return;
     haptic('error');
     setSelected('');
-    setTotal(t => t + 1);
-    setUsedIds(ids => [...ids, question.id]);
-    gradeAnswer(question, '').then(() => setStage('revealed'));
+    gradeAnswer(question, '').then(graded => {
+      if (graded === null) return;
+      setTotal(t => t + 1);
+      setUsedIds(ids => [...ids, question.id]);
+      setStage('revealed');
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [question]);
 
@@ -92,6 +104,8 @@ export default function Practice() {
       setSelected('');
       setBookmarked(false);
       setStage('question');
+    } catch (e) {
+      showError(e);
     } finally {
       setLoading(false);
     }
@@ -152,6 +166,7 @@ export default function Practice() {
     if (stage !== 'question' || !question || submitting) return;
     setSelected(opt);
     const isCorrect = await gradeAnswer(question, opt);
+    if (isCorrect === null) return;
     haptic(isCorrect ? 'success' : 'error');
     if (isCorrect) setCorrect(c => c + 1);
     setTotal(t => t + 1);
@@ -189,6 +204,8 @@ export default function Practice() {
       setSelected('');
       setBookmarked(false);
       setStage('question');
+    } catch (e) {
+      showError(e);
     } finally {
       setLoading(false);
     }
@@ -220,11 +237,46 @@ export default function Practice() {
       setDrillIndex(0);
       setQuestion(qs[0]);
       setStage('question');
+    } catch (e) {
+      showError(e);
     } finally { setLoading(false); }
   }
 
   if (!user) return <LoadingScreen />;
   if (loading) return <LoadingScreen message="Getting question..." />;
+
+  // ── Stopped, e.g. free limit used up ────────────────────────────────────────
+  if (notice) {
+    return (
+      <div className="page px-4 pt-10 flex flex-col items-center text-center">
+        <span className="text-6xl mb-4">⏳</span>
+        <p className="text-[var(--tg-text)] mb-6 max-w-xs">{notice}</p>
+        {total > 0 && (
+          <p className="text-sm text-[var(--tg-hint)] mb-6">This session: {correct} of {total} correct</p>
+        )}
+        <button
+          onClick={() => window.location.reload()}
+          className="px-5 py-2.5 bg-blue-600 text-white text-sm font-semibold rounded-full"
+        >
+          Start again
+        </button>
+      </div>
+    );
+  }
+
+  // ── Drill paywall (same rule as /drill in the bot) ──────────────────────────
+  if (isDrill && user.plan !== 'premium') {
+    return (
+      <div className="page px-4 pt-10 flex flex-col items-center text-center">
+        <span className="text-6xl mb-4">🎯</span>
+        <h1 className="text-xl font-bold mb-2">Topic Drill</h1>
+        <p className="text-[var(--tg-hint)] mb-6 max-w-xs">
+          💎 Drills are a Premium feature. They give you questions on your weakest topics.
+        </p>
+        <p className="text-xs text-[var(--tg-hint)]">Upgrade via /subscribe in the bot</p>
+      </div>
+    );
+  }
 
   // ── Drill topic picker ──────────────────────────────────────────────────────
   if (isDrill && stage === 'subject' && subject && weakTopics.length > 0 && !drillTopic) {

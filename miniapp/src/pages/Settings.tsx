@@ -17,6 +17,7 @@ export default function Settings() {
   const [user, setUser] = useState<User | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     api.getMe().then(setUser).catch(() => {});
@@ -24,20 +25,25 @@ export default function Settings() {
 
   async function saveProfile(update: { exam_type?: string; subjects?: string[] }) {
     if (!user) return;
+    const before = user;
     setSaving(true);
+    setError('');
     try {
       const updated = await api.updateProfile(update);
       setUser(updated);
       haptic('success');
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
-    } catch {
+    } catch (e) {
+      // Not saved, so don't leave the change on screen
       haptic('error');
+      setUser(before);
+      setError(e instanceof Error ? e.message : 'Could not save. Please try again.');
     } finally { setSaving(false); }
   }
 
   function toggleSubject(s: string) {
-    if (!user) return;
+    if (!user || saving) return; // one save at a time, so they can't overwrite each other
     haptic('selection');
     const current = user.subjects || [];
     const next = current.includes(s) ? current.filter(x => x !== s) : [...current, s];
@@ -53,6 +59,9 @@ export default function Settings() {
   return (
     <div className="page px-4 pt-6">
       <h1 className="text-lg font-bold mb-5">⚙️ Settings</h1>
+      {error && (
+        <p role="alert" className="mb-4 rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700">{error}</p>
+      )}
 
       {/* Profile card */}
       <div className="bg-white/70 rounded-2xl p-4 border border-gray-100 shadow-sm mb-5 flex items-center gap-3">
