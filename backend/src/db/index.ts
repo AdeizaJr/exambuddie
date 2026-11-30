@@ -2016,6 +2016,23 @@ export async function createAlert(
   );
 }
 
+// Same as createAlert, but skipped while an identical alert is still open. For failures
+// that repeat, such as a webhook Paystack keeps resending.
+export async function createAlertOnce(
+  source: string,
+  message: string,
+  severity: 'info' | 'warning' | 'critical' = 'warning'
+): Promise<void> {
+  await pool.query(
+    `INSERT INTO system_alerts (source, message, severity)
+     SELECT $1::text, $2::text, $3::text
+     WHERE NOT EXISTS (
+       SELECT 1 FROM system_alerts WHERE source = $1::text AND message = $2::text AND resolved = false
+     )`,
+    [source, message, severity]
+  );
+}
+
 export async function getUnresolvedAlerts(): Promise<SystemAlert[]> {
   const { rows } = await pool.query<SystemAlert>(
     `SELECT id, severity, source, message, resolved, created_at
