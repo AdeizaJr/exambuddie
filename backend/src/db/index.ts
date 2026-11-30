@@ -1280,43 +1280,63 @@ export async function exportUserData(telegramId: number | string): Promise<Recor
   };
 }
 
+// Deletes everything in one transaction, so a failure can't leave an account half-deleted.
+// Don't call this directly: use deleteAccount (services/accountDeletion.ts), which stops
+// Paystack billing first.
 export async function deleteUser(telegramId: number | string): Promise<void> {
-  const { rows } = await pool.query('SELECT id FROM users WHERE telegram_id = $1', [telegramId]);
-  if (!rows[0]) return;
-  const userId = rows[0].id;
-  // room_participants uses telegram_id directly (no FK), must delete manually
-  await pool.query('DELETE FROM room_participants WHERE telegram_id = $1', [telegramId]);
-  await pool.query('DELETE FROM admin_message_recipients WHERE telegram_id = $1', [telegramId]);
-  await pool.query('DELETE FROM bot_message_log WHERE telegram_id = $1', [telegramId]);
-  // Bug reports and weekly leaderboard snapshots hold the student's name keyed by
-  // telegram_id (no FK), so they used to survive "delete everything".
-  await pool.query('DELETE FROM bug_reports WHERE telegram_id = $1', [telegramId]);
-  await pool.query('DELETE FROM leaderboard_snapshots WHERE telegram_id = $1', [telegramId]);
-  // Challenge rooms they created are shared with other players (room_participants
-  // cascades from the room), so keep the room and blank out who made it.
-  await pool.query('UPDATE practice_rooms SET creator_telegram_id = 0 WHERE creator_telegram_id = $1', [telegramId]);
-  await pool.query('DELETE FROM flagged_explanations WHERE user_id = $1', [userId]);
-  await pool.query('DELETE FROM attempts WHERE user_id = $1', [userId]);
-  await pool.query('DELETE FROM sessions WHERE user_id = $1', [userId]);
-  // Anonymise payment records instead of deleting — 7-year retention required by FIRS.
-  // The plain `tx_ref` column this originally targeted no longer exists — it split into
-  // flutterwave_tx_ref/paystack_tx_ref when Paystack was added, and a row only ever has
-  // one of the two set, so this broke every single user deletion, not just referral cases.
-  await pool.query(
-    `UPDATE subscriptions SET
-       user_id = NULL,
-       flutterwave_tx_ref = CASE WHEN flutterwave_tx_ref IS NOT NULL THEN CONCAT('deleted_', flutterwave_tx_ref) END,
-       paystack_tx_ref = CASE WHEN paystack_tx_ref IS NOT NULL THEN CONCAT('deleted_', paystack_tx_ref) END
-     WHERE user_id = $1`,
-    [userId]
-  );
-  // referred_by is a self-referencing FK with no ON DELETE clause — deleting anyone who's
-  // successfully referred another user throws "violates foreign key constraint
-  // users_referred_by_fkey" otherwise. The referred users themselves are real accounts and
-  // shouldn't be touched, just detach them from a referrer that's about to stop existing.
-  await pool.query('UPDATE users SET referred_by = NULL WHERE referred_by = $1', [userId]);
-  // bookmarks and sr_cards cascade from users ON DELETE CASCADE
-  await pool.query('DELETE FROM users WHERE id = $1', [userId]);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query('SELECT id FROM users WHERE telegram_id = $1', [telegramId]);
+    if (!rows[0]) {
+      await client.query('ROLLBACK');
+      return;
+    }
+    const userId = rows[0].id;
+    // Payments first, then the student: the same order activateSubscription locks them in,
+    // so a payment and a deletion at the same moment take turns instead of deadlocking.
+    await client.query('SELECT id FROM subscriptions WHERE user_id = $1 FOR UPDATE', [userId]);
+    await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [userId]);
+    // room_participants uses telegram_id directly (no FK), must delete manually
+    await client.query('DELETE FROM room_participants WHERE telegram_id = $1', [telegramId]);
+    await client.query('DELETE FROM admin_message_recipients WHERE telegram_id = $1', [telegramId]);
+    await client.query('DELETE FROM bot_message_log WHERE telegram_id = $1', [telegramId]);
+    // Bug reports and weekly leaderboard snapshots hold the student's name keyed by
+    // telegram_id (no FK), so they used to survive "delete everything".
+    await client.query('DELETE FROM bug_reports WHERE telegram_id = $1', [telegramId]);
+    await client.query('DELETE FROM leaderboard_snapshots WHERE telegram_id = $1', [telegramId]);
+    // Challenge rooms they created are shared with other players (room_participants
+    // cascades from the room), so keep the room and blank out who made it.
+    await client.query('UPDATE practice_rooms SET creator_telegram_id = 0 WHERE creator_telegram_id = $1', [telegramId]);
+    await client.query('DELETE FROM flagged_explanations WHERE user_id = $1', [userId]);
+    await client.query('DELETE FROM attempts WHERE user_id = $1', [userId]);
+    await client.query('DELETE FROM sessions WHERE user_id = $1', [userId]);
+    // Anonymise payment records instead of deleting — 7-year retention required by FIRS.
+    // The plain `tx_ref` column this originally targeted no longer exists — it split into
+    // flutterwave_tx_ref/paystack_tx_ref when Paystack was added, and a row only ever has
+    // one of the two set, so this broke every single user deletion, not just referral cases.
+    await client.query(
+      `UPDATE subscriptions SET
+         user_id = NULL,
+         flutterwave_tx_ref = CASE WHEN flutterwave_tx_ref IS NOT NULL THEN CONCAT('deleted_', flutterwave_tx_ref) END,
+         paystack_tx_ref = CASE WHEN paystack_tx_ref IS NOT NULL THEN CONCAT('deleted_', paystack_tx_ref) END
+       WHERE user_id = $1`,
+      [userId]
+    );
+    // referred_by is a self-referencing FK with no ON DELETE clause — deleting anyone who's
+    // successfully referred another user throws "violates foreign key constraint
+    // users_referred_by_fkey" otherwise. The referred users themselves are real accounts and
+    // shouldn't be touched, just detach them from a referrer that's about to stop existing.
+    await client.query('UPDATE users SET referred_by = NULL WHERE referred_by = $1', [userId]);
+    // bookmarks and sr_cards cascade from users ON DELETE CASCADE
+    await client.query('DELETE FROM users WHERE id = $1', [userId]);
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 // ── Challenge rooms ───────────────────────────────────────────────────────────

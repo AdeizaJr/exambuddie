@@ -7,6 +7,7 @@ import * as redis from './redis';
 import * as payments from './payments';
 import * as outreach from './outreach';
 import { refreshPricing } from './pricing';
+import { deleteAccount } from './accountDeletion';
 import { TRIAL_LABEL } from './trial';
 import * as fmt from '../bot/formatter';
 import { SUBJECT_MAP, SUBJECT_EMOJI, examCountdown } from '../bot/formatter';
@@ -653,9 +654,7 @@ ${streakLine} → /practice`;
     let purged = 0;
     for (const user of rows) {
       try {
-        await db.deleteUser(user.telegram_id);
-        await redis.deleteUserData(user.telegram_id);
-        purged++;
+        if (await deleteAccount(user.telegram_id)) purged++;
       } catch (e: any) {
         console.error(`[CRON] retention purge error for ${user.telegram_id}:`, e.message);
       }

@@ -6,6 +6,7 @@ import * as practice from './practice';
 import * as quiz from './quiz';
 import { maybeAskPhone } from './phone';
 import { TRIAL_LABEL } from '../../services/trial';
+import { deleteAccount, BillingNotCancelledError } from '../../services/accountDeletion';
 
 export async function handleStart(ctx: any): Promise<void> {
   const user = await db.upsertUser(ctx);
@@ -473,7 +474,7 @@ export async function handleDataExport(ctx: any): Promise<void> {
 export async function handleSettingsDelete(ctx: any): Promise<void> {
   await ctx.answerCbQuery();
   await ctx.editMessageText(
-    `🗑️ <b>Delete Account</b>\n\n⚠️ This will permanently delete your account and all your data:\n\n• Practice history & stats\n• Progress tracking\n• Subscription info\n\nThis cannot be undone.`,
+    `🗑️ <b>Delete Account</b>\n\n⚠️ This will permanently delete your account and all your data:\n\n• Practice history & stats\n• Progress tracking\n• Subscription info\n• Any Premium time you have left\n\nIf your plan renews automatically, we'll cancel that first so you won't be charged again.\n\nThis cannot be undone.`,
     {
       parse_mode: 'HTML',
       reply_markup: {
@@ -488,9 +489,24 @@ export async function handleSettingsDelete(ctx: any): Promise<void> {
 
 export async function handleSettingsDeleteConfirm(ctx: any): Promise<void> {
   await ctx.answerCbQuery();
-  const telegramId = ctx.from.id;
-  await redis.deleteUserData(telegramId);
-  await db.deleteUser(telegramId);
+  try {
+    await deleteAccount(ctx.from.id);
+  } catch (err) {
+    if (!(err instanceof BillingNotCancelledError)) throw err;
+    await ctx.editMessageText(
+      `⚠️ <b>Your account hasn't been deleted yet.</b>\n\nWe couldn't confirm that your automatic payments have been cancelled. We kept your account so we can make sure you aren't charged after it's deleted.\n\nPlease try again in a few minutes. Our team has been alerted too. If it still doesn't work, email <a href="mailto:hello@exambuddie.app">hello@exambuddie.app</a>.`,
+      {
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: '🔄 Try Again', callback_data: 'settings:delete:confirm' }],
+            [{ text: '← Back to Settings', callback_data: 'settings:back' }],
+          ],
+        },
+      }
+    );
+    return;
+  }
   await ctx.editMessageText(
     `✅ <b>Account deleted.</b>\n\nAll your data has been permanently removed. Use /start anytime to create a new account.`,
     { parse_mode: 'HTML' }
