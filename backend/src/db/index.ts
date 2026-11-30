@@ -1,5 +1,5 @@
 // src/db/index.ts
-import { Pool, types } from 'pg';
+import { Pool, PoolClient, types } from 'pg';
 import { User, Question, AttemptLog, UserStats, WeakTopic, SubjectStat } from '../types';
 import { getCachedUser, setCachedUser, clearCachedUser } from '../services/redis';
 import { TRIAL_DAYS } from '../services/trial';
@@ -1351,6 +1351,16 @@ export interface RoomParticipant {
   joined_at: string;
 }
 
+// Postgres returns BIGINT as text, but Telegram ids in the bot are numbers, so comparing
+// them with === was always false. Telegram ids are small enough to be exact as numbers.
+function toRoom(row: any): PracticeRoom {
+  return { ...row, creator_telegram_id: Number(row.creator_telegram_id) };
+}
+
+function toParticipant(row: any): RoomParticipant {
+  return { ...row, telegram_id: Number(row.telegram_id) };
+}
+
 function generateRoomCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let code = '';
@@ -1404,17 +1414,17 @@ export async function createRoom(data: {
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
     [code, data.creatorTelegramId, data.subject, data.examType, data.year, questionIds, data.numQuestions, data.timeLimitSecs, data.expectedPlayers ?? 2]
   );
-  return rows[0];
+  return toRoom(rows[0]);
 }
 
 export async function getRoom(code: string): Promise<PracticeRoom | null> {
   const { rows } = await pool.query('SELECT * FROM practice_rooms WHERE code = $1', [code]);
-  return rows[0] || null;
+  return rows[0] ? toRoom(rows[0]) : null;
 }
 
 export async function getRoomById(id: number): Promise<PracticeRoom | null> {
   const { rows } = await pool.query('SELECT * FROM practice_rooms WHERE id = $1', [id]);
-  return rows[0] || null;
+  return rows[0] ? toRoom(rows[0]) : null;
 }
 
 export async function getRoomParticipants(roomId: number): Promise<RoomParticipant[]> {
@@ -1422,25 +1432,96 @@ export async function getRoomParticipants(roomId: number): Promise<RoomParticipa
     'SELECT * FROM room_participants WHERE room_id = $1 ORDER BY joined_at',
     [roomId]
   );
-  return rows;
+  return rows.map(toParticipant);
 }
 
-export async function joinRoom(roomId: number, telegramId: number, firstName: string): Promise<RoomParticipant> {
+export async function getRoomParticipant(roomId: number, telegramId: number): Promise<RoomParticipant | null> {
   const { rows } = await pool.query(
-    `INSERT INTO room_participants (room_id, telegram_id, first_name)
-     VALUES ($1, $2, $3)
-     ON CONFLICT (room_id, telegram_id) DO UPDATE SET first_name = EXCLUDED.first_name
-     RETURNING *`,
-    [roomId, telegramId, firstName]
-  );
-  return rows[0];
-}
-
-export async function setParticipantReady(roomId: number, telegramId: number): Promise<void> {
-  await pool.query(
-    'UPDATE room_participants SET ready = true WHERE room_id = $1 AND telegram_id = $2',
+    'SELECT * FROM room_participants WHERE room_id = $1 AND telegram_id = $2',
     [roomId, telegramId]
   );
+  return rows[0] ? toParticipant(rows[0]) : null;
+}
+
+// Locks a room that's still in the lobby, then runs fn. Joining, leaving and starting all
+// need this lock, so they take turns: a room can't go over its limit, and nobody can join
+// or leave once it has started. Returns null if it isn't in the lobby any more.
+async function withWaitingRoom<T>(roomId: number, fn: (client: PoolClient, room: any) => Promise<T>): Promise<T | null> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query(
+      `SELECT * FROM practice_rooms WHERE id = $1 AND status = 'waiting' FOR UPDATE`,
+      [roomId]
+    );
+    const result = rows[0] ? await fn(client, rows[0]) : null;
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+// 'already' means they were in the room before, so nobody needs to be told again.
+export type JoinOutcome = 'joined' | 'already' | 'full' | 'closed';
+
+export async function joinRoom(
+  roomId: number,
+  telegramId: number,
+  firstName: string,
+  ready = false
+): Promise<JoinOutcome> {
+  const outcome = await withWaitingRoom<JoinOutcome>(roomId, async (client, room) => {
+    const { rowCount } = await client.query(
+      `UPDATE room_participants SET first_name = $3, ready = ready OR $4
+       WHERE room_id = $1 AND telegram_id = $2`,
+      [roomId, telegramId, firstName, ready]
+    );
+    if (rowCount) return 'already';
+
+    const { rows } = await client.query(
+      'SELECT COUNT(*)::int AS n FROM room_participants WHERE room_id = $1',
+      [roomId]
+    );
+    if (rows[0].n >= room.max_players) return 'full';
+
+    await client.query(
+      'INSERT INTO room_participants (room_id, telegram_id, first_name, ready) VALUES ($1, $2, $3, $4)',
+      [roomId, telegramId, firstName, ready]
+    );
+    return 'joined';
+  });
+  return outcome ?? 'closed';
+}
+
+// If the creator leaves, the room is cancelled for everyone.
+export type LeaveOutcome = 'left' | 'cancelled' | 'not_in' | 'closed';
+
+export async function leaveRoom(roomId: number, telegramId: number): Promise<LeaveOutcome> {
+  const outcome = await withWaitingRoom<LeaveOutcome>(roomId, async (client, room) => {
+    const { rowCount } = await client.query(
+      'DELETE FROM room_participants WHERE room_id = $1 AND telegram_id = $2',
+      [roomId, telegramId]
+    );
+    if (!rowCount) return 'not_in';
+    if (Number(room.creator_telegram_id) !== telegramId) return 'left';
+    await client.query(`UPDATE practice_rooms SET status = 'ended', ended_at = NOW() WHERE id = $1`, [roomId]);
+    return 'cancelled';
+  });
+  return outcome ?? 'closed';
+}
+
+// Returns true only if this changed them to ready. False if they already were, or they
+// aren't in the room.
+export async function setParticipantReady(roomId: number, telegramId: number): Promise<boolean> {
+  const { rowCount } = await pool.query(
+    'UPDATE room_participants SET ready = true WHERE room_id = $1 AND telegram_id = $2 AND ready = false',
+    [roomId, telegramId]
+  );
+  return !!rowCount;
 }
 
 // Returns false if the room wasn't in 'waiting' status — i.e. it was already started by
@@ -1454,18 +1535,22 @@ export async function startRoom(roomId: number): Promise<boolean> {
   return !!rowCount;
 }
 
+// Only counts if qIdx is the question they're on. Returns null otherwise, e.g. for an old
+// button or a second tap. The check and update are one statement, so taps at the same
+// moment can't both count.
 export async function recordChallengeAnswer(
-  roomId: number, telegramId: number, isCorrect: boolean
-): Promise<RoomParticipant> {
+  roomId: number, telegramId: number, qIdx: number, isCorrect: boolean
+): Promise<RoomParticipant | null> {
   const { rows } = await pool.query(
     `UPDATE room_participants
      SET current_q_idx = current_q_idx + 1,
          total_answered = total_answered + 1,
-         correct = correct + $3
-     WHERE room_id = $1 AND telegram_id = $2 RETURNING *`,
-    [roomId, telegramId, isCorrect ? 1 : 0]
+         correct = correct + $4
+     WHERE room_id = $1 AND telegram_id = $2 AND current_q_idx = $3 AND finished = false
+     RETURNING *`,
+    [roomId, telegramId, qIdx, isCorrect ? 1 : 0]
   );
-  return rows[0];
+  return rows[0] ? toParticipant(rows[0]) : null;
 }
 
 export async function finishParticipant(roomId: number, telegramId: number): Promise<void> {
@@ -1498,7 +1583,7 @@ export async function getExpiredActiveRooms(): Promise<PracticeRoom[]> {
      WHERE status = 'active'
      AND started_at + (time_limit_secs || ' seconds')::INTERVAL < NOW()`
   );
-  return rows;
+  return rows.map(toRoom);
 }
 
 export async function getExpiredLobbyRooms(): Promise<PracticeRoom[]> {
@@ -1507,7 +1592,7 @@ export async function getExpiredLobbyRooms(): Promise<PracticeRoom[]> {
      WHERE status = 'waiting'
      AND created_at + INTERVAL '60 seconds' < NOW()`
   );
-  return rows;
+  return rows.map(toRoom);
 }
 
 // ── Referral system ───────────────────────────────────────────────────────────
