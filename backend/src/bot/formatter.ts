@@ -1365,7 +1365,22 @@ ${why}
 Keep inviting. Every friend who practises adds another day.`;
 }
 
-export function upgradeMessage(): string {
+// For students who already have Premium (trial, gift, referral days or an early renewal).
+// Paystack counts its billing cycle from the payment date, not from when current Premium
+// ends, so say that before they pay.
+function keepYourDaysNote(currentEnd?: Date | string | null): string {
+  if (!currentEnd) return '';
+  return `\n\n🎁 <b>You won't lose any days.</b> You have Premium until ${longDate(currentEnd)}, and your new plan is added on top. If it auto-renews, the next charge is counted from the day you pay.`;
+}
+
+export function alreadyPaidMessage(b: { autoRenews: boolean; paidUntil: Date; renewFrom: Date }): string {
+  if (b.autoRenews) {
+    return `✅ <b>Your Premium renews automatically</b>, so there's nothing to pay now.\n\nTo switch plans, first cancel your current one with /billing, then use /subscribe.`;
+  }
+  return `✅ <b>Your Premium is paid until ${longDate(b.paidUntil)}</b>, so there's nothing to pay now.\n\nIf it isn't set to renew automatically, you can renew with /subscribe from ${longDate(b.renewFrom)}. You can check with /billing.`;
+}
+
+export function upgradeMessage(currentEnd?: Date | string | null): string {
   const p = getPricing();
   const termSavings = p.monthly_ngn * 3 - p.term_ngn;
   const yearlySavings = p.monthly_ngn * 12 - p.yearly_ngn;
@@ -1385,7 +1400,7 @@ Unlock everything you need to ace your exams:
 • Term (3 months): ₦${p.term_ngn.toLocaleString()} <b>(save ₦${termSavings.toLocaleString()})</b>
 • Yearly: ₦${p.yearly_ngn.toLocaleString()} <b>(save ₦${yearlySavings.toLocaleString()})</b>
 
-<i>If your card supports it, Premium auto-renews each cycle so you're never interrupted — cancel anytime with /billing.</i>
+<i>If your card supports it, Premium auto-renews each cycle so you're never interrupted — cancel anytime with /billing.</i>${keepYourDaysNote(currentEnd)}
 
 Choose your plan:`;
 }
@@ -1402,14 +1417,14 @@ export function subscribeKeyboard() {
   };
 }
 
-export function paymentLinkMessage(link: string, planLabel: string, txRef: string): string {
+export function paymentLinkMessage(link: string, planLabel: string, txRef: string, currentEnd?: Date | string | null): string {
   return `🔗 <b>Your Secure Payment Link</b>
 
 Plan: ${planLabel}
 
 👉 <a href="${link}">Click here to pay securely</a>
 
-<i>Payment powered by Paystack. Your access will be activated instantly after payment.</i>
+<i>Payment powered by Paystack. Your access will be activated instantly after payment.</i>${keepYourDaysNote(currentEnd)}
 
 Reference: <code>${txRef}</code>
 

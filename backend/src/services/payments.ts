@@ -327,6 +327,64 @@ export async function getActiveRecurringSubscription(
   return row ? { subscriptionCode: row.paystack_subscription_code, plan: row.plan } : null;
 }
 
+// One-off payers can renew this many days before their Premium ends. Matches the
+// "Renew now" reminder in cron.ts, so nobody is told to renew and then refused.
+export const RENEWAL_WINDOW_DAYS = 3;
+
+export function isActivePremium(user: Pick<User, 'plan' | 'plan_expires_at'>): boolean {
+  return user.plan === 'premium' && !!user.plan_expires_at && new Date(user.plan_expires_at) > new Date();
+}
+
+export interface CheckoutBlock {
+  autoRenews: boolean;
+  paidUntil: Date;
+  renewFrom: Date;
+}
+
+// Decides whether a student should be stopped from paying, so nobody pays twice by
+// mistake. Returns null when checkout is fine. users.plan alone can't decide this: trial,
+// gifted and referral Premium are all 'premium' too, and those students must be able to
+// pay (activateSubscription adds the paid time after what they have left).
+// Only Premium they paid for, that is still running, can block:
+//   - it auto-renews: nothing to pay
+//   - it doesn't: blocked until RENEWAL_WINDOW_DAYS before it ends. This also covers the
+//     minutes after paying, before Paystack's subscription.create webhook arrives.
+//   - they cancelled auto-renewal after their last payment: not blocked, since cancelling
+//     and paying again is how they switch plans
+export async function getCheckoutBlock(user: User): Promise<CheckoutBlock | null> {
+  if (!isActivePremium(user)) return null;
+
+  // Renewal charges add their own row without a subscription code, so the code and the
+  // cancellation stay on the first payment's row even after that row's expires_at passes.
+  const { rows } = await db.query(
+    `WITH live AS (
+       SELECT MAX(expires_at) AS paid_until, MAX(started_at) AS last_paid_at
+       FROM subscriptions
+       WHERE user_id = $1 AND status = 'active' AND expires_at > NOW()
+     )
+     SELECT live.paid_until,
+            EXISTS (
+              SELECT 1 FROM subscriptions s
+              WHERE s.user_id = $1 AND s.status = 'active' AND s.is_recurring = TRUE
+                AND s.cancelled_at IS NULL AND s.paystack_subscription_code IS NOT NULL
+            ) AS auto_renews,
+            EXISTS (
+              SELECT 1 FROM subscriptions s
+              WHERE s.user_id = $1 AND s.cancelled_at > live.last_paid_at
+            ) AS cancelled_since_paying
+     FROM live`,
+    [user.id]
+  );
+  const row = rows[0];
+  if (!row?.paid_until) return null; // trial, gift or referral days: nothing paid is running
+
+  const paidUntil = new Date(Math.min(new Date(row.paid_until).getTime(), new Date(user.plan_expires_at!).getTime()));
+  const renewFrom = new Date(paidUntil.getTime() - RENEWAL_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+  if (row.auto_renews) return { autoRenews: true, paidUntil, renewFrom };
+  if (row.cancelled_since_paying || renewFrom <= new Date()) return null;
+  return { autoRenews: false, paidUntil, renewFrom };
+}
+
 export async function getManageLink(subscriptionCode: string): Promise<string> {
   const res = await axios.get(`${PAYSTACK_BASE}/subscription/${subscriptionCode}/manage/link`, {
     headers: headers(),
