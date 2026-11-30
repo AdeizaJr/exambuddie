@@ -280,10 +280,18 @@ export async function getUsers(filter: UsersFilter = {}): Promise<PaginatedRespo
   );
 }
 
+// `failed` lists anyone who was kept, e.g. because Paystack billing couldn't be cancelled.
+// If nobody could be deleted, the request fails with the reason instead.
+export interface DeleteUsersResult {
+  ok: boolean;
+  deleted: number;
+  failed?: { telegram_id: string; error: string }[];
+}
+
 export async function deleteUsers(
   payload: { ids: number[] } | { all: true; search?: string; confirmAll?: string }
-): Promise<{ ok: boolean; deleted: number }> {
-  return req<{ ok: boolean; deleted: number }>("DELETE", "/users", payload);
+): Promise<DeleteUsersResult> {
+  return req<DeleteUsersResult>("DELETE", "/users", payload);
 }
 
 // `notify` sends the user a Telegram message about the gift. `notified` in the reply is

@@ -9,6 +9,7 @@ import * as payments from '../services/payments';
 import * as db from '../db';
 import * as redis from '../services/redis';
 import * as outreach from '../services/outreach';
+import { deleteAccount, BillingNotCancelledError } from '../services/accountDeletion';
 import * as fmt from '../bot/formatter';
 import miniappRouter from './miniapp';
 import { catchAsyncErrors, apiErrorHandler } from './asyncErrors';
@@ -1074,6 +1075,37 @@ export default function createServer(bot: any) {
   });
 
   // ── DELETE /api/admin/users ─────────────────────────────────────────────────
+  // One at a time, and one failure doesn't stop the rest. Replies with who couldn't be
+  // deleted and why. Only students who were actually deleted go in the audit log.
+  async function deleteAccounts(telegramIds: (number | string)[], req: Request, res: Response, auditDetails: object) {
+    const deleted: string[] = [];
+    const failed: { telegram_id: string; error: string }[] = [];
+    for (const id of telegramIds) {
+      try {
+        if (await deleteAccount(id)) deleted.push(String(id));
+      } catch (err: any) {
+        const billing = err instanceof BillingNotCancelledError;
+        if (!billing) console.error(`[Admin] Failed to delete ${id}:`, err.message);
+        failed.push({
+          telegram_id: String(id),
+          error: billing ? "Paystack billing couldn't be cancelled, so the account was kept. See Alerts." : 'Deletion failed',
+        });
+      }
+    }
+    if (deleted.length) {
+      await db
+        .logAudit((req as any).admin.username, 'user.delete', {
+          details: { ...auditDetails, count: deleted.length, ids: deleted, failed: failed.length },
+          ip: req.ip,
+        })
+        .catch(() => {});
+    }
+    if (!deleted.length && failed.length) {
+      return res.status(502).json({ error: failed[0].error, deleted: 0, failed });
+    }
+    res.json({ ok: true, deleted: deleted.length, failed });
+  }
+
   app.delete('/api/admin/users', adminAuth, async (req: Request, res: Response) => {
     const { ids, all, search, confirmAll } = req.body;
 
@@ -1094,17 +1126,17 @@ export default function createServer(bot: any) {
       }
       const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
       const { rows: targets } = await db.query(`SELECT telegram_id FROM users ${where}`, params);
-      await Promise.all(targets.map((r: any) => db.deleteUser(r.telegram_id)));
-      await db.logAudit((req as any).admin.username, 'user.delete', { details: { count: targets.length, all: true, search: search ?? null }, ip: req.ip }).catch(() => {});
-      return res.json({ ok: true, deleted: targets.length });
+      return deleteAccounts(targets.map((r: any) => r.telegram_id), req, res, { all: true, search: search ?? null });
     }
 
     if (!Array.isArray(ids) || ids.length === 0) {
       return res.status(400).json({ error: 'ids must be a non-empty array' });
     }
-    await Promise.all(ids.map((id: any) => db.deleteUser(id)));
-    await db.logAudit((req as any).admin.username, 'user.delete', { details: { count: ids.length, ids }, ip: req.ip }).catch(() => {});
-    res.json({ ok: true, deleted: ids.length });
+    // Check every id before deleting anyone
+    if (!ids.every((id: unknown) => /^\d{1,18}$/.test(String(id)))) {
+      return res.status(400).json({ error: 'ids must be valid Telegram ids' });
+    }
+    return deleteAccounts([...new Set<string>(ids.map(String))], req, res, {});
   });
 
   // ── PUT /api/admin/users/:telegramId/plan ───────────────────────────────────

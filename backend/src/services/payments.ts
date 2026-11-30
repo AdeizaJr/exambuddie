@@ -443,6 +443,113 @@ export async function getManageLink(subscriptionCode: string): Promise<string> {
   return res.data.data.link;
 }
 
+// Subscriptions in these states won't charge again. Anything else, including a status we
+// don't recognise, is treated as still able to charge ('attention' means the last charge
+// failed and Paystack may try again).
+const BILLING_STOPPED = new Set(['non-renewing', 'cancelled', 'completed']);
+const BILLING_TIMEOUT_MS = 10_000;
+
+async function paystackGet(path: string, params?: Record<string, unknown>): Promise<any> {
+  const res = await axios.get(`${PAYSTACK_BASE}${path}`, { headers: headers(), params, timeout: BILLING_TIMEOUT_MS });
+  if (!res.data?.status) throw new Error(`Paystack error: ${res.data?.message}`);
+  return res.data;
+}
+
+// Returns null only when Paystack says there's no such customer. Any other failure throws.
+async function findCustomer(emailOrCode: string): Promise<{ id: number; customer_code: string } | null> {
+  try {
+    const { data } = await paystackGet(`/customer/${encodeURIComponent(emailOrCode)}`);
+    if (!data?.id || !data.customer_code) throw new Error('Paystack customer is missing its id');
+    return data;
+  } catch (err: any) {
+    // Not just any 404: an unrelated one must not look like "nothing to cancel"
+    if (err.response?.status === 404 && err.response.data?.code === 'customer_not_found') return null;
+    throw err;
+  }
+}
+
+async function listSubscriptions(customer: { id: number; customer_code: string }): Promise<any[]> {
+  const mine: any[] = [];
+  for (let page = 1, pageCount = 1; page <= pageCount; page++) {
+    const { data, meta } = await paystackGet('/subscription', { customer: customer.id, perPage: 100, page });
+    if (!Array.isArray(data)) throw new Error('Unexpected subscription list from Paystack');
+    for (const sub of data) {
+      // Never rely on the filter alone: if it were ignored, this would be every student's
+      // subscription. Skip other customers', and stop if we can't tell whose one is.
+      const owner = sub.customer?.customer_code;
+      if (!owner || !sub.subscription_code) throw new Error('Paystack subscription is missing its owner or code');
+      if (owner === customer.customer_code) mine.push(sub);
+    }
+    pageCount = Number(meta?.pageCount) || (data.length === 100 ? page + 1 : page);
+  }
+  return mine;
+}
+
+async function disableSubscription(sub: any): Promise<void> {
+  const path = `/subscription/${encodeURIComponent(sub.subscription_code)}`;
+  try {
+    const token = sub.email_token || (await paystackGet(path)).data?.email_token;
+    const res = await axios.post(
+      `${PAYSTACK_BASE}/subscription/disable`,
+      { code: sub.subscription_code, token },
+      { headers: headers(), timeout: BILLING_TIMEOUT_MS }
+    );
+    if (!res.data?.status) throw new Error(`Paystack error: ${res.data?.message}`);
+  } catch (err) {
+    // It may have been cancelled already, e.g. by the student or a request that timed out
+    const { data } = await paystackGet(path);
+    if (!BILLING_STOPPED.has(data?.status)) throw err;
+  }
+}
+
+// Makes sure Paystack won't charge this student again. Throws unless that's certain. Only
+// account deletion uses this. Asks Paystack for all their subscriptions instead of relying
+// on our saved codes, which are missing if a subscription.create webhook was ever lost.
+export async function cancelAllBilling(userId: number, telegramId: number | string): Promise<void> {
+  // Includes records from an account this person deleted before: deleteUser unlinks those
+  // and adds "deleted_" to the reference, which still contains their Telegram ID.
+  const { rows } = await db.query(
+    `SELECT paystack_customer_code, paystack_subscription_code, cancelled_at
+     FROM subscriptions
+     WHERE (user_id = $1 AND (paystack_tx_ref IS NOT NULL OR paystack_customer_code IS NOT NULL))
+        OR starts_with(paystack_tx_ref, $2)`,
+    [userId, `deleted_exambuddie-${telegramId}-`]
+  );
+  if (!rows.length) return; // never reached Paystack checkout, so there's nothing to cancel
+
+  // The email is the one createPaymentLink uses for every checkout. It finds the customer
+  // even if their payment was never activated, so we never saved their customer code.
+  const customers = new Map<string, { id: number; customer_code: string }>();
+  const byEmail = await findCustomer(`${telegramId}@exambuddie.bot`);
+  if (byEmail) customers.set(byEmail.customer_code, byEmail);
+  for (const code of new Set<string>(rows.map((r) => r.paystack_customer_code).filter(Boolean))) {
+    if (customers.has(code)) continue;
+    const customer = await findCustomer(code);
+    if (!customer) throw new Error(`Saved customer ${code} not found at Paystack`);
+    customers.set(customer.customer_code, customer);
+  }
+
+  const subs: any[] = [];
+  for (const customer of customers.values()) subs.push(...(await listSubscriptions(customer)));
+
+  // Anything we know about but can't see at Paystack needs a person to check it
+  const seen = new Set(subs.map((s) => s.subscription_code));
+  const missing = rows.find((r) => r.paystack_subscription_code && !r.cancelled_at && !seen.has(r.paystack_subscription_code));
+  if (missing) throw new Error(`Saved subscription ${missing.paystack_subscription_code} not found at Paystack`);
+
+  for (const sub of subs) {
+    if (!BILLING_STOPPED.has(sub.status)) await disableSubscription(sub);
+  }
+
+  if (seen.size) {
+    await db.query(
+      `UPDATE subscriptions SET cancelled_at = NOW()
+       WHERE paystack_subscription_code = ANY($1::text[]) AND cancelled_at IS NULL`,
+      [[...seen]]
+    );
+  }
+}
+
 // Verify Paystack webhook signature (HMAC-SHA512 over raw body, signed with the secret key)
 export function verifyWebhook(signature: string | string[] | undefined, rawBody: string | Buffer | undefined): boolean {
   // rawBody is only captured for JSON requests, so it's missing when there's no JSON body.

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useSearchParams } from "react-router";
 import { Flame, UserX } from "lucide-react";
-import { getUsers, updateUserPlan, deleteUsers, exportUsersCSV } from "../api";
+import { getUsers, updateUserPlan, deleteUsers, exportUsersCSV, type DeleteUsersResult } from "../api";
 import type { User, PaginatedResponse } from "../types";
 import Spinner from "../components/Spinner";
 import TierBadge, { tierOf } from "../components/TierBadge";
@@ -144,7 +144,7 @@ export default function Users() {
   async function handleDeleteConfirm() {
     setDeleting(true);
     try {
-      let result: { deleted: number };
+      let result: DeleteUsersResult;
       if (deleteTarget) {
         result = await deleteUsers({ ids: [deleteTarget.telegram_id] });
         showToast(`Deleted ${deleteTarget.first_name}`);
@@ -154,10 +154,14 @@ export default function Users() {
           search: search || undefined,
           confirmAll: search ? undefined : 'DELETE_ALL_USERS',
         });
-        showToast(`Deleted ${result.deleted} users`);
       } else {
         result = await deleteUsers({ ids: Array.from(selected) });
-        showToast(`Deleted ${result.deleted} user${result.deleted !== 1 ? "s" : ""}`);
+      }
+      if (!deleteTarget) {
+        const deletedText = `Deleted ${result.deleted} user${result.deleted !== 1 ? "s" : ""}`;
+        const kept = result.failed?.length ?? 0;
+        if (kept > 0) showToast(`${deletedText}. ${kept} not deleted: ${result.failed![0].error}`, "error");
+        else showToast(deletedText);
       }
       setConfirmOpen(false);
       setDeleteTarget(null);
