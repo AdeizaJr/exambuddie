@@ -336,73 +336,78 @@ export default function createServer(bot: any) {
 
     const { event, data } = req.body;
 
-    if (event === 'charge.success' && data?.status === 'success') {
-      try {
-        // A tx_ref row exists only for charges we initiated (createPaymentLink) — anything
-        // else is a charge Paystack triggered itself on a subscription's billing cycle.
-        const { rows } = await db.query('SELECT 1 FROM subscriptions WHERE paystack_tx_ref = $1', [
-          data.reference,
-        ]);
-        if (rows.length > 0) {
-          await payments.activateSubscription(data.reference);
-          console.log(`[Webhook] Activated subscription for tx: ${data.reference}`);
-        } else {
-          const result = await payments.handleRecurringCharge(data);
-          if (result) {
-            console.log(`[Webhook] Renewed subscription for tx: ${data.reference}`);
-            try {
-              const expiry = new Date(result.expiresAt).toLocaleDateString('en-NG');
-              await bot.telegram.sendMessage(
-                result.user.telegram_id,
-                `🔄 <b>Premium renewed!</b>\n\nYour ${result.planType} plan renewed automatically.\n📅 Next renewal: ${expiry}\n\nUse /billing to manage or cancel anytime.`,
-                { parse_mode: 'HTML' }
-              );
-            } catch {
-              /* user may have blocked the bot */
-            }
-          }
-        }
-      } catch (err: any) {
-        console.error('[Webhook] Error handling charge.success:', err.message);
-      }
-    } else if (event === 'subscription.create') {
-      try {
-        await payments.handleSubscriptionCreate(data);
-      } catch (err: any) {
-        console.error('[Webhook] Error handling subscription.create:', err.message);
-      }
-    } else if (event === 'subscription.disable' || event === 'subscription.not_renew') {
-      try {
-        await payments.handleSubscriptionCancelled(data);
-      } catch (err: any) {
-        console.error(`[Webhook] Error handling ${event}:`, err.message);
-      }
-    } else if (event === 'invoice.payment_failed') {
-      try {
-        const customerCode = data.customer?.customer_code || data.subscription?.customer?.customer_code;
-        if (customerCode) {
-          const { rows: userRows } = await db.query(
-            `SELECT u.telegram_id FROM subscriptions s JOIN users u ON s.user_id = u.id
-             WHERE s.paystack_customer_code = $1 ORDER BY s.started_at DESC LIMIT 1`,
-            [customerCode]
-          );
-          if (userRows[0]) {
-            await bot.telegram
-              .sendMessage(
-                userRows[0].telegram_id,
-                `⚠️ <b>Renewal payment failed</b>\n\nWe couldn't charge your card for your Premium renewal. Use /billing to update your payment method before your current access ends.`,
-                { parse_mode: 'HTML' }
-              )
-              .catch(() => {});
-          }
-        }
-      } catch (err: any) {
-        console.error('[Webhook] Error handling invoice.payment_failed:', err.message);
-      }
+    // Any failure returns 500 so Paystack knows to send the event again. This used to
+    // return 200 no matter what, so a failed payment or renewal was never retried. Every
+    // step below is safe to repeat.
+    try {
+      await handlePaystackEvent(event, data);
+    } catch (err: any) {
+      const ref = data?.reference || data?.subscription_code || 'no reference';
+      console.error(`[Webhook] ${event} failed (${ref}):`, err.message);
+      // No error text in the alert: it must be identical each time to be raised only once
+      await db
+        .createAlertOnce('paystack-webhook', `${event} failed for ${ref}. Paystack was asked to resend it. Check that it went through.`, 'critical')
+        .catch(() => {});
+      return res.status(500).json({ error: 'Processing failed' });
     }
 
     res.json({ status: 'ok' });
   });
+
+  async function handlePaystackEvent(event: string, data: any): Promise<void> {
+    if (event === 'charge.success' && data?.status === 'success') {
+      // A row with this reference means we started the charge (createPaymentLink), or it's
+      // a renewal we've already saved. Otherwise it's a new charge Paystack made itself.
+      const { rows } = await db.query('SELECT 1 FROM subscriptions WHERE paystack_tx_ref = $1', [data.reference]);
+      if (rows.length > 0) {
+        await payments.activateSubscription(data.reference);
+        console.log(`[Webhook] Activated subscription for tx: ${data.reference}`);
+        return;
+      }
+
+      const result = await payments.handleRecurringCharge(data);
+      if (result.outcome === 'unmatched') {
+        // Resending can't fix this, so accept it and have a person look at it
+        console.error(`[Webhook] Charge ${data.reference} matches no student`);
+        await db.createAlertOnce(
+          'paystack-webhook',
+          `Charge ${data.reference} succeeded but matches no student (their account may be deleted). Check it in Paystack: refund it or cancel the subscription if needed.`,
+          'critical'
+        );
+      }
+      if (result.outcome !== 'renewed') return;
+
+      console.log(`[Webhook] Renewed subscription for tx: ${data.reference}`);
+      const expiry = new Date(result.expiresAt).toLocaleDateString('en-NG');
+      await bot.telegram
+        .sendMessage(
+          result.user.telegram_id,
+          `🔄 <b>Premium renewed!</b>\n\nYour ${result.planType} plan renewed automatically.\n📅 Next renewal: ${expiry}\n\nUse /billing to manage or cancel anytime.`,
+          { parse_mode: 'HTML' }
+        )
+        .catch(() => {}); // user may have blocked the bot
+    } else if (event === 'subscription.create') {
+      await payments.handleSubscriptionCreate(data);
+    } else if (event === 'subscription.disable' || event === 'subscription.not_renew') {
+      await payments.handleSubscriptionCancelled(data);
+    } else if (event === 'invoice.payment_failed') {
+      const customerCode = data.customer?.customer_code || data.subscription?.customer?.customer_code;
+      if (!customerCode) return;
+      const { rows: userRows } = await db.query(
+        `SELECT u.telegram_id FROM subscriptions s JOIN users u ON s.user_id = u.id
+         WHERE s.paystack_customer_code = $1 ORDER BY s.started_at DESC LIMIT 1`,
+        [customerCode]
+      );
+      if (!userRows[0]) return;
+      await bot.telegram
+        .sendMessage(
+          userRows[0].telegram_id,
+          `⚠️ <b>Renewal payment failed</b>\n\nWe couldn't charge your card for your Premium renewal. Use /billing to update your payment method before your current access ends.`,
+          { parse_mode: 'HTML' }
+        )
+        .catch(() => {});
+    }
+  }
 
   // ── POST /api/admin/login ───────────────────────────────────────────────────
   app.post('/api/admin/login', async (req: Request, res: Response) => {
