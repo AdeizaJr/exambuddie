@@ -21,6 +21,10 @@ export default [
       'no-empty': 'warn',
     },
   },
+  {
+    files: ['tests/**/*.js'],
+    languageOptions: { sourceType: 'commonjs', globals: { ...globals.node } },
+  },
   prettier,
   {
     ignores: ['dist/**', 'node_modules/**', 'scripts/**'],
