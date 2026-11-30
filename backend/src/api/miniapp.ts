@@ -5,8 +5,19 @@ import * as db from '../db';
 import * as redis from '../services/redis';
 import * as referrals from '../services/referrals';
 import { formatExplanation } from '../bot/formatter';
+import { catchAsyncErrors } from './asyncErrors';
 
-const router = Router();
+const router = catchAsyncErrors(Router());
+
+// Runs for every route with :questionId. Ids are Postgres INTs, so anything that isn't a
+// whole number in that range can't be a real question.
+const MAX_PG_INT = 2_147_483_647;
+router.param('questionId', (_req: Request, res: Response, next: NextFunction, value: string) => {
+  if (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > MAX_PG_INT) {
+    return res.status(400).json({ error: 'Invalid question id' });
+  }
+  next();
+});
 
 // Run the bot's explanation formatter server-side so the mini app shows the exact same
 // step-split, bolded, LaTeX-converted text bot users see, instead of the raw DB string.

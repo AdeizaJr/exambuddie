@@ -29,6 +29,7 @@ import createServer from './api/server';
 import startCrons from './services/cron';
 import { hashPassword } from './services/auth';
 import { initPricing } from './services/pricing';
+import { installProcessGuards } from './services/processGuard';
 
 const bot = new Telegraf(process.env.TELEGRAM_BOT_TOKEN || '');
 
@@ -678,14 +679,28 @@ async function launch() {
 
 // Graceful shutdown — must actually exit, otherwise the process lingers and
 // holds the port for the next `npm run dev` (cron intervals keep the event loop alive)
+function stopServices(reason: string) {
+  try {
+    bot.stop(reason);
+  } catch {
+    // Telegraf throws "Bot is not running!" when it runs through createWebhook (as it does
+    // in production) because it has no polling loop or server of its own to stop.
+  }
+  httpServer?.close();
+}
+
 function shutdown(signal: string) {
   console.log(`\n${signal} received, shutting down...`);
-  bot.stop(signal);
-  httpServer?.close();
+  stopServices(signal);
   process.exit(0);
 }
 process.once('SIGINT', () => shutdown('SIGINT'));
 process.once('SIGTERM', () => shutdown('SIGTERM'));
+
+installProcessGuards({
+  alert: (message) => db.createAlert('process', message, 'critical'),
+  cleanup: () => stopServices('fatal error'),
+});
 
 launch().catch((err) => {
   console.error('Fatal startup error:', err);
