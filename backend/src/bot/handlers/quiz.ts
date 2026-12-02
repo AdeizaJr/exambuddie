@@ -67,6 +67,13 @@ export async function handleQuizFlowYear(ctx: any): Promise<void> {
 export async function startQuiz(ctx: any, user: User | null, subject: string, year?: number | null, questionTimerSecs?: number, sessionExamType?: string): Promise<void> {
   if (!user) user = await db.getUser(ctx.from.id);
   if (!user) { await ctx.reply('Something went wrong. Please try /start.'); return; }
+  if (user.plan !== 'premium') {
+    await ctx.reply(
+      `📋 <b>CBT Mode — Premium Feature</b>\n\nUpgrade to Premium to take timed CBT exams!`,
+      { parse_mode: 'HTML', reply_markup: fmt.subscribeKeyboard() }
+    );
+    return;
+  }
 
   // Step 0: pick year
   if (year === undefined) {

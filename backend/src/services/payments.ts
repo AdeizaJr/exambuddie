@@ -198,7 +198,7 @@ async function setPremium(client: PoolClient, userId: number, expiresAt: Date): 
 // anything fails, with nothing saved, so a later call can finish the job.
 export async function activateSubscription(
   txRef: string
-): Promise<{ user: User; expiresAt: Date; planType: string }> {
+): Promise<{ user: User; expiresAt: Date; planType: string; alreadyActive: boolean }> {
   // Checked before asking Paystack. A resent renewal also lands here (its row exists by
   // then), and renewals have none of our metadata, so it must stop at "already active".
   const { rows: found } = await db.query('SELECT status FROM subscriptions WHERE paystack_tx_ref = $1', [txRef]);
@@ -213,7 +213,7 @@ export async function activateSubscription(
     // The plan and student come from the row we saved at checkout. The lock makes
     // simultaneous calls for the same payment take turns.
     const { rows } = await client.query(
-      'SELECT id, user_id, plan, status FROM subscriptions WHERE paystack_tx_ref = $1 FOR UPDATE',
+      'SELECT id, user_id, plan, amount_ngn, status FROM subscriptions WHERE paystack_tx_ref = $1 FOR UPDATE',
       [txRef]
     );
     const sub = rows[0];
@@ -221,7 +221,16 @@ export async function activateSubscription(
 
     if (sub.status === 'active' || !txData) {
       const { rows: users } = await client.query<User>('SELECT * FROM users WHERE id = $1', [sub.user_id]);
-      return { user: users[0], planType: sub.plan as string };
+      return { user: users[0], planType: sub.plan as string, alreadyActive: true };
+    }
+
+    // Defense-in-depth: confirm Paystack charged at least the expected NGN amount
+    const expectedKobo = Number(sub.amount_ngn) * 100;
+    if (typeof txData.amount !== 'number' || txData.amount < expectedKobo) {
+      throw new Error(`Payment amount mismatch: expected ${expectedKobo}, got ${txData.amount}`);
+    }
+    if (txData.currency && txData.currency !== 'NGN') {
+      throw new Error(`Unexpected payment currency: ${txData.currency}`);
     }
 
     const plan = getPlans()[sub.plan];
@@ -236,7 +245,7 @@ export async function activateSubscription(
        WHERE id = $4`,
       [txData.id, expiresAt.toISOString(), txData.customer?.customer_code ?? null, sub.id]
     );
-    return { user: await setPremium(client, sub.user_id, expiresAt), planType: sub.plan as string };
+    return { user: await setPremium(client, sub.user_id, expiresAt), planType: sub.plan as string, alreadyActive: false };
   });
 
   setCachedUser(result.user.telegram_id, result.user).catch(() => {});

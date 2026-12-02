@@ -10,6 +10,8 @@ const fake = async () => ({
     data: {
       status: 'success',
       id: 999,
+      amount: 150000,
+      currency: 'NGN',
       metadata: { telegram_id: TID, plan: 'monthly' },
       customer: { customer_code: 'CUS_AUDIT' },
     },

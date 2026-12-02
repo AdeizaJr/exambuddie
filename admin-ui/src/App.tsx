@@ -16,7 +16,7 @@ import Pricing from "./pages/Pricing";
 import AuditLog from "./pages/AuditLog";
 import BugReports from "./pages/BugReports";
 import Signups from "./pages/Signups";
-import { getFlags, getAlerts, getBugReports, loginAdmin, LoginUnavailableError } from "./api";
+import { getFlags, getAlerts, getBugReports, loginAdmin, logoutAdmin, LoginUnavailableError } from "./api";
 
 // ── Login page ──────────────────────────────────────────────────────────────
 function LoginPage({ onLogin }: { onLogin: (token: string) => void }) {
@@ -166,6 +166,7 @@ export default function App() {
   }, [secret, loadFlagCount, loadAlertCount, loadBugCount]);
 
   function handleLogout() {
+    void logoutAdmin();
     localStorage.removeItem("admin_token");
     setSecret(null);
   }

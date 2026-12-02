@@ -1,4 +1,5 @@
 // src/db/index.ts
+import crypto from 'crypto';
 import { Pool, PoolClient, types } from 'pg';
 import { User, Question, AttemptLog, UserStats, WeakTopic, SubjectStat } from '../types';
 import { getCachedUser, setCachedUser, clearCachedUser } from '../services/redis';
@@ -59,7 +60,7 @@ export async function getUserById(id: number): Promise<User | null> {
 function generateReferralCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let code = '';
-  for (let i = 0; i < 8; i++) code += chars[Math.floor(Math.random() * chars.length)];
+  for (let i = 0; i < 8; i++) code += chars[crypto.randomInt(chars.length)];
   return code;
 }
 
@@ -1364,7 +1365,7 @@ function toParticipant(row: any): RoomParticipant {
 function generateRoomCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let code = '';
-  for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
+  for (let i = 0; i < 6; i++) code += chars[crypto.randomInt(chars.length)];
   return code;
 }
 
@@ -1614,6 +1615,7 @@ export async function setReferredBy(userId: number, referrerId: number): Promise
     `UPDATE users SET referred_by = $2
       WHERE id = $1 AND id <> $2 AND referred_by IS NULL
         AND joined_at > NOW() - INTERVAL '10 minutes'
+        AND EXISTS (SELECT 1 FROM users r WHERE r.id = $2 AND r.joined_at < users.joined_at)
         AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.user_id = $1)`,
     [userId, referrerId]
   );

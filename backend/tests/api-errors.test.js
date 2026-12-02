@@ -82,6 +82,13 @@ req(B + '/dist/src/api/server.js')
       await t('admin, normal list still works', 200, '/api/admin/questions?limit=1', {
         headers: A,
       });
+      await t('admin, logout revokes token', 200, '/api/admin/logout', {
+        method: 'POST',
+        headers: A,
+      });
+      await t('admin, revoked token rejected', 401, '/api/admin/questions?limit=1', {
+        headers: A,
+      });
     } else {
       bad++;
       console.log('FAIL  no local admin, admin tests not run');

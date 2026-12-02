@@ -7,7 +7,7 @@ for (const o of [axios, axios.default].filter(Boolean)) {
   o.get = async () => ({
     data: {
       status: true,
-      data: { status: 'success', id: 777, customer: { customer_code: 'CUS_RACE' } },
+      data: { status: 'success', id: 777, amount: 150000, currency: 'NGN', customer: { customer_code: 'CUS_RACE' } },
     },
   });
   o.post = o.put = async () => {

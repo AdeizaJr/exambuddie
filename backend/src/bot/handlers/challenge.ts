@@ -133,9 +133,29 @@ export async function handleChallengeCodeInput(ctx: any): Promise<void> {
   await joinLobby(ctx, code, false);
 }
 
+const VALID_CHALLENGE_EXAMS = new Set(['WAEC', 'JAMB', 'NECO']);
+
+async function requirePremiumHost(ctx: any): Promise<any | null> {
+  const user = await db.getUser(ctx.from.id);
+  if (!user) return null;
+  if (user.plan !== 'premium') {
+    await ctx.reply(
+      '💎 <b>Premium Required</b>\n\nCreating a challenge room is a Premium feature.\n\nYou can still <b>join</b> any challenge room shared with you — but to host your own, upgrade to Premium.\n\n👇 Tap /subscribe to unlock.',
+      { parse_mode: 'HTML', reply_markup: fmt.subscribeKeyboard() }
+    );
+    return null;
+  }
+  return user;
+}
+
 export async function handleChallengeSubject(ctx: any): Promise<void> {
   const subject = ctx.callbackQuery.data.split(':')[2];
   await ctx.answerCbQuery();
+  if (!(await requirePremiumHost(ctx))) return;
+  if (!subject || !Object.hasOwn(fmt.SUBJECT_MAP, subject)) {
+    await ctx.reply('❌ Invalid subject.');
+    return;
+  }
 
   await redis.updateSession(ctx.from.id, { step: 'challenge_examtype', subject });
   const sub = fmt.SUBJECT_MAP[subject] || subject;
@@ -161,6 +181,11 @@ export async function handleChallengeSubject(ctx: any): Promise<void> {
 export async function handleChallengeExamType(ctx: any): Promise<void> {
   const examType = ctx.callbackQuery.data.split(':')[2];
   await ctx.answerCbQuery();
+  if (!(await requirePremiumHost(ctx))) return;
+  if (!VALID_CHALLENGE_EXAMS.has(examType)) {
+    await ctx.reply('❌ Invalid exam type.');
+    return;
+  }
 
   await redis.updateSession(ctx.from.id, { step: 'challenge_year', examType });
   const session = await redis.getSession(ctx.from.id);
@@ -187,6 +212,11 @@ export async function handleChallengeYear(ctx: any): Promise<void> {
   const raw = ctx.callbackQuery.data.split(':')[2];
   const year = raw === 'any' ? null : parseInt(raw, 10);
   await ctx.answerCbQuery();
+  if (!(await requirePremiumHost(ctx))) return;
+  if (year !== null && (!Number.isInteger(year) || year < 1990 || year > 2030)) {
+    await ctx.reply('❌ Invalid year.');
+    return;
+  }
 
   await redis.updateSession(ctx.from.id, { step: 'challenge_count', year });
   const session = await redis.getSession(ctx.from.id);
@@ -219,6 +249,11 @@ export async function handleChallengeYear(ctx: any): Promise<void> {
 export async function handleChallengeCount(ctx: any): Promise<void> {
   const count = parseInt(ctx.callbackQuery.data.split(':')[2], 10);
   await ctx.answerCbQuery();
+  if (!(await requirePremiumHost(ctx))) return;
+  if (!Number.isInteger(count) || count < 5 || count > 60) {
+    await ctx.reply('❌ Invalid question count.');
+    return;
+  }
 
   await redis.updateSession(ctx.from.id, { step: 'challenge_timer', numQuestions: count });
   const session = await redis.getSession(ctx.from.id);
@@ -249,7 +284,7 @@ export async function handleChallengeCount(ctx: any): Promise<void> {
 }
 
 async function createAndNotifyDuel(ctx: any, session: any, expected: number): Promise<void> {
-  const user = await db.getUser(ctx.from.id);
+  const user = await requirePremiumHost(ctx);
   if (!user) return;
 
   let room: db.PracticeRoom;
@@ -297,6 +332,11 @@ async function createAndNotifyDuel(ctx: any, session: any, expected: number): Pr
 export async function handleChallengeTimer(ctx: any): Promise<void> {
   const timeSecs = parseInt(ctx.callbackQuery.data.split(':')[2], 10);
   await ctx.answerCbQuery();
+  if (!(await requirePremiumHost(ctx))) return;
+  if (!Number.isInteger(timeSecs) || timeSecs < 60 || timeSecs > 3600) {
+    await ctx.reply('❌ Invalid time limit.');
+    return;
+  }
 
   await redis.updateSession(ctx.from.id, { step: 'challenge_expected', timeLimitSecs: timeSecs });
   const session = await redis.getSession(ctx.from.id);
@@ -345,9 +385,13 @@ export async function handleChallengeExpected(ctx: any): Promise<void> {
   const expected = parseInt(ctx.callbackQuery.data.split(':')[2], 10);
   await ctx.answerCbQuery();
 
+  const user = await requirePremiumHost(ctx);
   const session = await redis.getSession(ctx.from.id);
-  const user = await db.getUser(ctx.from.id);
   if (!user || !session) return;
+  if (!Number.isInteger(expected) || expected < 2 || expected > 50) {
+    await ctx.reply('❌ Invalid player count.');
+    return;
+  }
 
   let room: db.PracticeRoom;
   try {
@@ -938,8 +982,17 @@ export async function handleDuelOpponentInput(ctx: any): Promise<void> {
     return;
   }
 
-  const user = await db.getUser(ctx.from.id);
-  if (!user) return;
+  const user = await requirePremiumHost(ctx);
+  if (!user) {
+    await redis.clearSession(ctx.from.id);
+    return;
+  }
+
+  if (!(await redis.checkDuelLookupLimit(ctx.from.id))) {
+    await ctx.reply('⏳ Too many duel lookups. Please wait a few minutes before trying again.');
+    await redis.clearSession(ctx.from.id);
+    return;
+  }
 
   if (username.toLowerCase() === (user.username || '').toLowerCase()) {
     await ctx.reply('❌ You can\'t duel yourself! Enter someone else\'s username.');
@@ -949,7 +1002,7 @@ export async function handleDuelOpponentInput(ctx: any): Promise<void> {
   const opponent = await db.getUserByUsername(username);
   if (!opponent) {
     await ctx.reply(
-      `❌ No ExamBuddie user found with username <b>@${username}</b>.\n\nThey need to sign up at @${process.env.BOT_USERNAME || 'ExamBuddieBot'} first.\n\nYou can still create a challenge room and share the link manually.`,
+      `❌ No ExamBuddie user found with username <b>@${fmt.escHtml(username)}</b>.\n\nThey need to sign up at @${process.env.BOT_USERNAME || 'ExamBuddieBot'} first.\n\nYou can still create a challenge room and share the link manually.`,
       {
         parse_mode: 'HTML',
         reply_markup: { inline_keyboard: [[{ text: '➕ Create Challenge Room', callback_data: 'challenge:create' }]] },

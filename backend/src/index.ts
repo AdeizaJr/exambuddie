@@ -586,20 +586,11 @@ bot.catch(async (err: any, ctx: any) => {
   }
 });
 
-// ── Launch ─────────────────────────────────────────────────────────────────────
+// ── Launch (dev long polling only — production uses createWebhook with secret_token below) ──
 async function launchBot(attempt = 1): Promise<void> {
-  const APP_URL = process.env.APP_URL;
   try {
-    if (APP_URL && process.env.NODE_ENV === 'production') {
-      const PORT = process.env.PORT || 3000;
-      await bot.launch({
-        webhook: { domain: APP_URL, port: Number(PORT), path: '/bot' },
-      });
-      console.log(`🤖 ExamBuddie Bot launched via webhook at ${APP_URL}/bot`);
-    } else {
-      await bot.launch();
-      console.log('🤖 ExamBuddie Bot launched via long polling (dev mode)');
-    }
+    await bot.launch();
+    console.log('🤖 ExamBuddie Bot launched via long polling (dev mode)');
     console.log(`
   ╔═══════════════════════════════════════╗
   ║         ExamBuddie Bot is live! 🎓       ║
