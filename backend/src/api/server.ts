@@ -14,7 +14,7 @@ import { checkHealth } from '../services/health';
 import * as fmt from '../bot/formatter';
 import miniappRouter from './miniapp';
 import { catchAsyncErrors, apiErrorHandler } from './asyncErrors';
-import { comparePassword, hashPassword, signToken, verifyToken } from '../services/auth';
+import { comparePassword, DUMMY_PASSWORD_HASH, hashPassword, signToken, verifyToken } from '../services/auth';
 import { getPricing, updatePricing, getPricingHistory, PricingSettings } from '../services/pricing';
 
 // process.cwd() is always backend/ (npm always cwd's into the package.json directory),
@@ -37,6 +37,36 @@ const requireNumericId = (req: Request, res: Response, next: NextFunction) => {
 const ALLOWED_IMAGE_EXT: Record<string, string> = {
   'image/jpeg': '.jpg', 'image/png': '.png', 'image/gif': '.gif', 'image/webp': '.webp',
 };
+
+const MAX_BUG_PHOTO_BYTES = 5 * 1024 * 1024;
+
+// Verifies the file header bytes match the claimed image mimetype rather than trusting
+// the client-supplied Content-Type alone.
+function hasValidImageMagicBytes(filePath: string, mimetype: string): boolean {
+  const buf = Buffer.alloc(12);
+  const fd = fs.openSync(filePath, 'r');
+  let bytesRead: number;
+  try {
+    bytesRead = fs.readSync(fd, buf, 0, 12, 0);
+  } finally {
+    fs.closeSync(fd);
+  }
+  if (bytesRead < 4) return false;
+  if (mimetype === 'image/jpeg') return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  if (mimetype === 'image/png') {
+    return bytesRead >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47
+      && buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a;
+  }
+  if (mimetype === 'image/gif') {
+    const hdr = buf.subarray(0, 6).toString('ascii');
+    return hdr === 'GIF87a' || hdr === 'GIF89a';
+  }
+  if (mimetype === 'image/webp') {
+    return bytesRead >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF'
+      && buf.subarray(8, 12).toString('ascii') === 'WEBP';
+  }
+  return false;
+}
 
 const diagramUpload = multer({
   storage: multer.diskStorage({
@@ -112,9 +142,13 @@ export default function createServer(bot: any) {
       crossOriginOpenerPolicy: false,
     })
   );
-  // Only Telegram (and ourselves) may frame our pages, which blocks clickjacking elsewhere.
+  // Only Telegram (and ourselves) may frame our pages, which blocks clickjacking elsewhere,
+  // while restricting scripts/objects on backend-served HTML pages (/app, /payment/callback).
   app.use((_req: Request, res: Response, next: NextFunction) => {
-    res.setHeader('Content-Security-Policy', "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org");
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self' https://telegram.org 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https:; object-src 'none'; base-uri 'self'; frame-ancestors 'self' https://web.telegram.org https://*.telegram.org"
+    );
     next();
   });
 
@@ -125,6 +159,7 @@ export default function createServer(bot: any) {
     .filter(Boolean);
 
   app.use((req: Request, res: Response, next: NextFunction) => {
+    if (req.path === '/api/track') return next();
     const origin = req.headers.origin || '';
     if (allowedOrigins.includes(origin)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
@@ -188,15 +223,15 @@ export default function createServer(bot: any) {
   // origins the rest of the API is locked to.
   const TRACK_BOT_UA = /bot|crawl|spider|slurp|facebookexternalhit|whatsapp|telegrambot|ahrefsbot|semrushbot|mj12bot|dotbot|petalbot|bingpreview|headlesschrome|curl\/|wget\/|python-requests/i;
 
-  app.options('/api/track', (req: Request, res: Response) => {
-    res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
+  app.options('/api/track', (_req: Request, res: Response) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'POST,OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     res.sendStatus(204);
   });
 
   app.post('/api/track', async (req: Request, res: Response) => {
-    res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
+    res.setHeader('Access-Control-Allow-Origin', '*');
     try {
       const ua = String(req.headers['user-agent'] || '');
       if (TRACK_BOT_UA.test(ua)) return res.sendStatus(204);
@@ -238,81 +273,80 @@ export default function createServer(bot: any) {
     }
 
     try {
-      const { user, expiresAt, planType } = await payments.activateSubscription(reference);
+      const { user, expiresAt, planType, alreadyActive } = await payments.activateSubscription(reference);
 
-      // A free user most commonly upgrades right after hitting the per-subject
-      // question limit mid-practice (checkSubjectLimit blocks further questions
-      // before the paywall prompt), so their session still has the subject/topic/
-      // year/usedIds from that interrupted run. Resume it instead of dropping them
-      // back to a cold "/practice" prompt that discards their progress.
-      let resumeQuestion: any = null;
-      let resumeQNum = 0;
-      try {
-        const session = await redis.getSession(user.telegram_id);
-        if (session?.subject && session.mode === 'practice') {
-          let q = session.currentQuestion;
-          let qNum = session.qNum || 1;
-          let usedIds = session.usedIds || [];
-          if (session.awaitingNext) {
-            // They'd already answered and were blocked before seeing the next question
-            q = await db.getRandomQuestion(
-              session.examType || user.exam_type || '',
-              session.subject,
-              usedIds,
-              session.year,
-              session.topic,
-              user.id,
-              session.diagramOnly
-            );
-            qNum = qNum + 1;
-            if (q) usedIds = [...usedIds, q.id];
-          }
-          if (q) {
-            await redis.updateSession(user.telegram_id, {
-              qNum,
-              currentQuestion: q,
-              usedIds,
-              awaitingNext: false,
-              lastQuestionTime: Date.now(),
-            });
-            resumeQuestion = q;
-            resumeQNum = qNum;
-          }
-        }
-      } catch (e: any) {
-        console.error('[payment] session resume lookup failed:', e.message);
-      }
-
-      // Notify user on Telegram
-      try {
-        const expiry = new Date(expiresAt).toLocaleDateString('en-NG');
-        await bot.telegram.sendMessage(
-          user.telegram_id,
-          `🎉 <b>Payment confirmed! Welcome to Premium, ${fmt.escHtml(user.first_name)}!</b>\n\n` +
-            `✅ Plan: ${planType === 'yearly' ? 'Annual' : 'Monthly'}\n` +
-            `📅 Expires: ${expiry}\n\n` +
-            `You now have <b>unlimited questions</b>, quiz mode, topic drills, and progress tracking.\n\n` +
-            (resumeQuestion ? `Continuing your practice session below 👇` : `Start now: /practice`),
-          { parse_mode: 'HTML' }
-        );
-      } catch (e: any) {
-        console.error('Could not notify user:', e.message);
-      }
-
-      if (resumeQuestion) {
+      // Only notify and resume practice on the first activation; browser refreshes or
+      // replayed callback URLs must not spam Telegram DMs or advance a practice session.
+      if (!alreadyActive) {
+        let resumeQuestion: any = null;
+        let resumeQNum = 0;
         try {
-          const baseText = fmt.formatQuestion(resumeQuestion, resumeQNum, '?', 'practice') + fmt.answerOptions(resumeQuestion);
-          const keyboard = fmt.answerKeyboard(!!resumeQuestion.option_e);
-          const imageUrl = resumeQuestion.image_url?.startsWith('/')
-            ? `${process.env.APP_URL || ''}${resumeQuestion.image_url}`
-            : resumeQuestion.image_url;
-          if (imageUrl) {
-            await bot.telegram.sendPhoto(user.telegram_id, imageUrl, { caption: baseText, parse_mode: 'HTML', reply_markup: keyboard });
-          } else {
-            await bot.telegram.sendMessage(user.telegram_id, baseText, { parse_mode: 'HTML', reply_markup: keyboard });
+          const session = await redis.getSession(user.telegram_id);
+          if (session?.subject && session.mode === 'practice') {
+            let q = session.currentQuestion;
+            let qNum = session.qNum || 1;
+            let usedIds = session.usedIds || [];
+            if (session.awaitingNext) {
+              // They'd already answered and were blocked before seeing the next question
+              q = await db.getRandomQuestion(
+                session.examType || user.exam_type || '',
+                session.subject,
+                usedIds,
+                session.year,
+                session.topic,
+                user.id,
+                session.diagramOnly
+              );
+              qNum = qNum + 1;
+              if (q) usedIds = [...usedIds, q.id];
+            }
+            if (q) {
+              await redis.updateSession(user.telegram_id, {
+                qNum,
+                currentQuestion: q,
+                usedIds,
+                awaitingNext: false,
+                lastQuestionTime: Date.now(),
+              });
+              resumeQuestion = q;
+              resumeQNum = qNum;
+            }
           }
         } catch (e: any) {
-          console.error(`[payment] failed to resend question ${resumeQuestion.id} to ${user.telegram_id}:`, e.message);
+          console.error('[payment] session resume lookup failed:', e.message);
+        }
+
+        // Notify user on Telegram
+        try {
+          const expiry = new Date(expiresAt).toLocaleDateString('en-NG');
+          await bot.telegram.sendMessage(
+            user.telegram_id,
+            `🎉 <b>Payment confirmed! Welcome to Premium, ${fmt.escHtml(user.first_name)}!</b>\n\n` +
+              `✅ Plan: ${planType === 'yearly' ? 'Annual' : 'Monthly'}\n` +
+              `📅 Expires: ${expiry}\n\n` +
+              `You now have <b>unlimited questions</b>, quiz mode, topic drills, and progress tracking.\n\n` +
+              (resumeQuestion ? `Continuing your practice session below 👇` : `Start now: /practice`),
+            { parse_mode: 'HTML' }
+          );
+        } catch (e: any) {
+          console.error('Could not notify user:', e.message);
+        }
+
+        if (resumeQuestion) {
+          try {
+            const baseText = fmt.formatQuestion(resumeQuestion, resumeQNum, '?', 'practice') + fmt.answerOptions(resumeQuestion);
+            const keyboard = fmt.answerKeyboard(!!resumeQuestion.option_e);
+            const imageUrl = resumeQuestion.image_url?.startsWith('/')
+              ? `${process.env.APP_URL || ''}${resumeQuestion.image_url}`
+              : resumeQuestion.image_url;
+            if (imageUrl) {
+              await bot.telegram.sendPhoto(user.telegram_id, imageUrl, { caption: baseText, parse_mode: 'HTML', reply_markup: keyboard });
+            } else {
+              await bot.telegram.sendMessage(user.telegram_id, baseText, { parse_mode: 'HTML', reply_markup: keyboard });
+            }
+          } catch (e: any) {
+            console.error(`[payment] failed to resend question ${resumeQuestion.id} to ${user.telegram_id}:`, e.message);
+          }
         }
       }
 
@@ -426,7 +460,7 @@ export default function createServer(bot: any) {
     // Postgres text can't hold a NUL character, so no real username contains one
     if (username.includes('\0')) return res.status(400).json({ error: 'Invalid username' });
 
-    if (await redis.isAdminLoginLocked(username)) {
+    if (await redis.isAdminLoginLocked(username, req.ip)) {
       await db.logAudit(username, 'admin.login_locked', { ip: req.ip }).catch(() => {});
       return res.status(429).json({ error: 'Too many failed attempts. Try again in 15 minutes.' });
     }
@@ -436,13 +470,15 @@ export default function createServer(bot: any) {
       [username]
     );
     const admin = rows[0];
-    const valid = admin ? await comparePassword(password, admin.password_hash) : false;
+    // Always run bcrypt comparison so missing usernames don't return faster than real ones.
+    const matched = await comparePassword(password, admin ? admin.password_hash : DUMMY_PASSWORD_HASH);
+    const valid = Boolean(admin && matched);
     if (!valid) {
-      await redis.noteAdminLoginFailure(username).catch(() => {});
+      await redis.noteAdminLoginFailure(username, req.ip).catch(() => {});
       await db.logAudit(username, 'admin.login_failed', { ip: req.ip }).catch(() => {});
       return res.status(401).json({ error: 'Invalid credentials' });
     }
-    await redis.clearAdminLoginFailures(username).catch(() => {});
+    await redis.clearAdminLoginFailures(username, req.ip).catch(() => {});
 
     await db.logAudit(admin.username, 'admin.login', { ip: req.ip }).catch(() => {});
     const token = signToken({ id: admin.id, username: admin.username });
@@ -481,6 +517,9 @@ export default function createServer(bot: any) {
       return res.status(401).json({ error: expired ? 'Token expired' : 'Invalid token' });
     }
     try {
+      if (payload.jti && (await redis.isAdminTokenRevoked(payload.jti))) {
+        return res.status(401).json({ error: 'Session ended, please log in again' });
+      }
       const state = await getAdminState(payload.id);
       if (!state.exists || (payload.iat ?? 0) < state.changedAtSec) {
         return res.status(401).json({ error: 'Session ended, please log in again' });
@@ -493,13 +532,24 @@ export default function createServer(bot: any) {
     next();
   };
 
+  // ── POST /api/admin/logout ──────────────────────────────────────────────────
+  app.post('/api/admin/logout', adminAuth, async (req: Request, res: Response) => {
+    const admin = (req as any).admin;
+    const remainingSecs = admin.exp ? Math.max(1, admin.exp - Math.floor(Date.now() / 1000)) : 8 * 3600;
+    if (admin.jti) {
+      await redis.revokeAdminToken(admin.jti, remainingSecs);
+    }
+    await db.logAudit(admin.username, 'admin.logout', { ip: req.ip }).catch(() => {});
+    res.json({ ok: true });
+  });
+
   // ── PUT /api/admin/password ─────────────────────────────────────────────────
   app.put('/api/admin/password', adminAuth, async (req: Request, res: Response) => {
-    const { currentPassword, newPassword } = req.body;
-    if (!currentPassword || !newPassword) {
+    const { currentPassword, newPassword } = req.body ?? {};
+    if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' || !currentPassword || !newPassword) {
       return res.status(400).json({ error: 'currentPassword and newPassword are required' });
     }
-    if (typeof newPassword !== 'string' || newPassword.length < 8) {
+    if (newPassword.length < 8) {
       return res.status(400).json({ error: 'New password must be at least 8 characters' });
     }
 
@@ -732,14 +782,36 @@ export default function createServer(bot: any) {
     if (!fileId) return res.status(404).json({ error: 'Not found' });
     try {
       const link = await bot.telegram.getFileLink(fileId);
-      const upstream = await fetch(link.toString());
+      const upstream = await fetch(link.toString(), { signal: AbortSignal.timeout(15_000) });
       if (!upstream.ok) return res.status(502).json({ error: 'Telegram fetch failed' });
+      const contentLength = Number(upstream.headers.get('content-length') || 0);
+      if (contentLength > MAX_BUG_PHOTO_BYTES) {
+        await upstream.body?.cancel().catch(() => {});
+        return res.status(413).json({ error: 'Screenshot exceeds size limit' });
+      }
       // Telegram serves files as application/octet-stream; derive the type from the path
       const ext = link.pathname.split('.').pop()?.toLowerCase();
       const type = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'gif' ? 'image/gif' : 'image/jpeg';
+
+      // Read incrementally with a strict byte cap so an oversized file can't exhaust memory.
+      const chunks: Buffer[] = [];
+      let received = 0;
+      if (upstream.body) {
+        const reader = upstream.body.getReader();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          received += value.byteLength;
+          if (received > MAX_BUG_PHOTO_BYTES) {
+            await reader.cancel().catch(() => {});
+            return res.status(413).json({ error: 'Screenshot exceeds size limit' });
+          }
+          chunks.push(Buffer.from(value));
+        }
+      }
       res.setHeader('Content-Type', type);
       res.setHeader('Cache-Control', 'private, max-age=86400');
-      res.send(Buffer.from(await upstream.arrayBuffer()));
+      res.send(Buffer.concat(chunks));
     } catch (err: any) {
       console.error('Bug report photo fetch failed:', err.message);
       res.status(502).json({ error: 'Telegram fetch failed' });
@@ -882,60 +954,50 @@ export default function createServer(bot: any) {
   });
 
   // ── PATCH /api/admin/questions/:id/active ──────────────────────────────────
-  app.patch('/api/admin/questions/:id/active', adminAuth, async (req: Request, res: Response) => {
-    try {
-      const { is_active } = req.body;
-      if (typeof is_active !== 'boolean') return res.status(400).json({ error: 'is_active must be boolean' });
-      const { rows } = await db.query(
-        `UPDATE questions SET is_active = $1 WHERE id = $2 RETURNING id, is_active`,
-        [is_active, req.params.id]
-      );
-      if (!rows.length) return res.status(404).json({ error: 'Question not found' });
-      await db.logAudit((req as any).admin.username, 'question.active_toggle', { targetType: 'question', targetId: String(req.params.id), details: { is_active }, ip: req.ip }).catch(() => {});
-      res.json(rows[0]);
-    } catch (err: any) {
-      console.error('[toggle-active]', err);
-      res.status(500).json({ error: err.message || 'Failed to update question' });
-    }
+  app.patch('/api/admin/questions/:id/active', adminAuth, requireNumericId, async (req: Request, res: Response) => {
+    const { is_active } = req.body ?? {};
+    if (typeof is_active !== 'boolean') return res.status(400).json({ error: 'is_active must be boolean' });
+    const { rows } = await db.query(
+      `UPDATE questions SET is_active = $1 WHERE id = $2 RETURNING id, is_active`,
+      [is_active, req.params.id]
+    );
+    if (!rows.length) return res.status(404).json({ error: 'Question not found' });
+    await db.logAudit((req as any).admin.username, 'question.active_toggle', { targetType: 'question', targetId: String(req.params.id), details: { is_active }, ip: req.ip }).catch(() => {});
+    res.json(rows[0]);
   });
 
   // ── POST /api/admin/questions/:id/generate-explanation ───────────────────
-  app.post('/api/admin/questions/:id/generate-explanation', adminAuth, async (req: Request, res: Response) => {
-    try {
-      const { rows } = await db.query(`SELECT * FROM questions WHERE id = $1`, [req.params.id]);
-      if (!rows.length) return res.status(404).json({ error: 'Question not found' });
-      const q = rows[0];
+  app.post('/api/admin/questions/:id/generate-explanation', adminAuth, requireNumericId, async (req: Request, res: Response) => {
+    const { rows } = await db.query(`SELECT * FROM questions WHERE id = $1`, [req.params.id]);
+    if (!rows.length) return res.status(404).json({ error: 'Question not found' });
+    const q = rows[0];
 
-      if (!process.env.ANTHROPIC_API_KEY) {
-        return res.status(500).json({ error: 'ANTHROPIC_API_KEY not configured' });
-      }
-
-      const Anthropic = (await import('@anthropic-ai/sdk')).default;
-      const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-
-      const opts = [`A. ${q.option_a}`, `B. ${q.option_b}`, `C. ${q.option_c}`, `D. ${q.option_d}`];
-      if (q.option_e) opts.push(`E. ${q.option_e}`);
-
-      const message = await anthropic.messages.create({
-        model: 'claude-haiku-4-5-20251001',
-        max_tokens: 400,
-        system: `You are an expert Nigerian secondary school teacher preparing students for WAEC, NECO, and JAMB exams. Explain why the correct answer is right and briefly why each wrong option is incorrect. Write for a 16-18 year old student. 4-7 sentences. Step-by-step for maths/sciences. Never start with "The correct answer is". Refer to wrong options by letter only (e.g. "B is wrong because...") — never restate their full text, since the options are already shown to the student. Plain text only.`,
-        messages: [{
-          role: 'user',
-          content: `Subject: ${q.exam_type} ${q.subject}${q.year ? ` ${q.year}` : ''}\n\nQuestion: ${q.question_text}\n\nOptions:\n${opts.join('\n')}\n\nCorrect answer: ${q.correct_option}\n\nExplain why ${q.correct_option} is correct and why the others are wrong.`,
-        }],
-      });
-
-      const explanation = (message.content[0] as any).text.trim();
-      await db.query(
-        `UPDATE questions SET explanation = $1, explanation_reviewed = true WHERE id = $2`,
-        [explanation, q.id]
-      );
-      res.json({ explanation });
-    } catch (err: any) {
-      console.error('[generate-explanation]', err);
-      res.status(500).json({ error: err.message || 'Failed to generate explanation' });
+    if (!process.env.ANTHROPIC_API_KEY) {
+      return res.status(503).json({ error: 'Explanation generation is not configured' });
     }
+
+    const Anthropic = (await import('@anthropic-ai/sdk')).default;
+    const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+
+    const opts = [`A. ${q.option_a}`, `B. ${q.option_b}`, `C. ${q.option_c}`, `D. ${q.option_d}`];
+    if (q.option_e) opts.push(`E. ${q.option_e}`);
+
+    const message = await anthropic.messages.create({
+      model: 'claude-haiku-4-5-20251001',
+      max_tokens: 400,
+      system: `You are an expert Nigerian secondary school teacher preparing students for WAEC, NECO, and JAMB exams. Explain why the correct answer is right and briefly why each wrong option is incorrect. Write for a 16-18 year old student. 4-7 sentences. Step-by-step for maths/sciences. Never start with "The correct answer is". Refer to wrong options by letter only (e.g. "B is wrong because...") — never restate their full text, since the options are already shown to the student. Plain text only.`,
+      messages: [{
+        role: 'user',
+        content: `Subject: ${q.exam_type} ${q.subject}${q.year ? ` ${q.year}` : ''}\n\nQuestion: ${q.question_text}\n\nOptions:\n${opts.join('\n')}\n\nCorrect answer: ${q.correct_option}\n\nExplain why ${q.correct_option} is correct and why the others are wrong.`,
+      }],
+    });
+
+    const explanation = (message.content[0] as any).text.trim();
+    await db.query(
+      `UPDATE questions SET explanation = $1, explanation_reviewed = true WHERE id = $2`,
+      [explanation, q.id]
+    );
+    res.json({ explanation });
   });
 
   // ── DELETE /api/admin/questions/:id ────────────────────────────────────────
@@ -959,25 +1021,35 @@ export default function createServer(bot: any) {
   // ── POST /api/admin/questions/:id/image ────────────────────────────────────
   app.post('/api/admin/questions/:id/image', adminAuth, requireNumericId, diagramUpload.single('image'), async (req: Request, res: Response) => {
     if (!req.file) return res.status(400).json({ error: 'No image file provided' });
+    if (!hasValidImageMagicBytes(req.file.path, req.file.mimetype)) {
+      fs.unlink(req.file.path, () => {});
+      return res.status(400).json({ error: 'Invalid image file content' });
+    }
     const ext = ALLOWED_IMAGE_EXT[req.file.mimetype] || '.jpg';
     const imageUrl = `/images/diagrams/q${req.params.id}${ext}`;
     const { rows } = await db.query(
       `UPDATE questions SET image_url = $1, has_diagram = true WHERE id = $2 RETURNING *`,
       [imageUrl, req.params.id]
     );
-    if (rows.length === 0) return res.status(404).json({ error: 'Question not found' });
+    if (rows.length === 0) {
+      fs.unlink(req.file.path, () => {});
+      return res.status(404).json({ error: 'Question not found' });
+    }
     await db.logAudit((req as any).admin.username, 'question.image_upload', { targetType: 'question', targetId: String(req.params.id), ip: req.ip }).catch(() => {});
     res.json(rows[0]);
   });
 
   // ── DELETE /api/admin/questions/:id/image ──────────────────────────────────
-  app.delete('/api/admin/questions/:id/image', adminAuth, async (req: Request, res: Response) => {
+  app.delete('/api/admin/questions/:id/image', adminAuth, requireNumericId, async (req: Request, res: Response) => {
     const { rows } = await db.query(`SELECT image_url FROM questions WHERE id = $1`, [req.params.id]);
     if (rows.length === 0) return res.status(404).json({ error: 'Question not found' });
     const existing = rows[0].image_url as string | null;
     if (existing) {
-      const filePath = path.join(process.cwd(), 'public', existing.replace('/images/', ''));
-      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      const resolvedDiagramsDir = path.resolve(diagramsDir);
+      const filePath = path.resolve(process.cwd(), 'public', existing.replace(/^\/images\//, ''));
+      if (filePath.startsWith(resolvedDiagramsDir + path.sep) && fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+      }
     }
     await db.query(`UPDATE questions SET image_url = NULL WHERE id = $1`, [req.params.id]);
     await db.logAudit((req as any).admin.username, 'question.image_delete', { targetType: 'question', targetId: String(req.params.id), ip: req.ip }).catch(() => {});

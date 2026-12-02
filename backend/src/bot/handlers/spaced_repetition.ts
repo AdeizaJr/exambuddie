@@ -68,6 +68,10 @@ export async function handleSRStart(ctx: any): Promise<void> {
   await ctx.answerCbQuery();
   const user = await db.getUser(ctx.from.id);
   if (!user) return;
+  if (user.plan !== 'premium') {
+    await ctx.reply(fmt.upgradeMessage(), { parse_mode: 'HTML', reply_markup: fmt.subscribeKeyboard() });
+    return;
+  }
 
   const cards = await db.getSRCards(user.id, 20);
   if (!cards.length) {

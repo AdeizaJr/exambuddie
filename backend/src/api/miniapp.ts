@@ -38,6 +38,23 @@ function toUnansweredQuestion<T extends { correct_option?: unknown; explanation?
 const VALID_OPTIONS = new Set(['A', 'B', 'C', 'D', 'E']);
 const VALID_EXAM_TYPES = new Set<unknown>(['WAEC', 'JAMB', 'NECO', 'ALL']);
 const MAX_EXCLUDE_IDS = 500;
+const MAX_PENDING_SERVED = 60;
+
+// Only return the fields the mini app actually uses — never expose internal columns
+// (phone_number, referred_by, referral_code, consent timestamps, etc.).
+function toMiniappUser(u: any) {
+  return {
+    telegram_id: u.telegram_id,
+    first_name: u.first_name,
+    username: u.username ?? undefined,
+    exam_type: u.exam_type,
+    subjects: u.subjects,
+    plan: u.plan,
+    plan_expires_at: u.plan_expires_at ?? undefined,
+    streak: u.streak,
+    daily_count: u.daily_count,
+  };
+}
 
 // ── Auth middleware ────────────────────────────────────────────────────────────
 // Telegram re-signs initData every time the mini app opens, so a day is plenty — this
@@ -99,7 +116,7 @@ async function requireAuth(req: Request, res: Response, next: NextFunction) {
 
 // ── GET /api/miniapp/me ────────────────────────────────────────────────────────
 router.get('/me', requireAuth, async (req: Request, res: Response) => {
-  res.json((req as any).user);
+  res.json(toMiniappUser((req as any).user));
 });
 
 // ── PUT /api/miniapp/me ────────────────────────────────────────────────────────
@@ -134,8 +151,8 @@ router.put('/me', requireAuth, async (req: Request, res: Response) => {
     changes.subjects = next;
   }
 
-  if (!Object.keys(changes).length) return res.json(user);
-  res.json(await db.updateUser((req as any).telegramId, changes));
+  if (!Object.keys(changes).length) return res.json(toMiniappUser(user));
+  res.json(toMiniappUser(await db.updateUser((req as any).telegramId, changes)));
 });
 
 // ── Free plan limit ────────────────────────────────────────────────────────────
@@ -158,9 +175,23 @@ router.get('/question', requireAuth, async (req: Request, res: Response) => {
   if (!subject || !examType) return res.status(400).json({ error: 'subject and examType required' });
 
   const user = (req as any).user;
+  const telegramId = (req as any).telegramId;
   if (user.plan !== 'premium') {
-    const usage = await redis.getSubjectUsage((req as any).telegramId, String(subject));
+    const usage = await redis.getSubjectUsage(telegramId, String(subject));
     if (usage.count >= SUBJECT_Q_LIMIT) return limitReached(res, String(subject), usage.expiresAt);
+    if (!(await redis.checkFreeMiniappQuestionFetch(telegramId))) {
+      return res.status(429).json({
+        error: 'Too many unanswered questions requested. Answer your current questions or try again in a few minutes.',
+      });
+    }
+  }
+
+  // Cap unanswered served IDs so a client can't grow the Redis set unboundedly or
+  // harvest questions without ever answering them.
+  if ((await redis.getMiniappServedCount(telegramId)) >= MAX_PENDING_SERVED) {
+    return res.status(429).json({
+      error: 'You have too many unanswered questions open. Please answer or finish your current session first.',
+    });
   }
 
   // Capped so a huge list can't push the query past Postgres's bind-parameter limit.
@@ -178,7 +209,7 @@ router.get('/question', requireAuth, async (req: Request, res: Response) => {
   );
 
   if (!q) return res.json(null);
-  await redis.markMiniappServed((req as any).telegramId, [q.id]);
+  await redis.markMiniappServed(telegramId, [q.id]);
   res.json(toUnansweredQuestion(q));
 });
 

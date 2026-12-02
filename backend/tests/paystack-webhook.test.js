@@ -84,6 +84,8 @@ const pending = async (ref) => {
   tx[ref] = {
     status: 'success',
     id: ++seq,
+    amount: 150000,
+    currency: 'NGN',
     metadata: { telegram_id: TID, plan: 'monthly' },
     customer: { customer_code: CUS },
   };
@@ -259,6 +261,22 @@ req(B + '/dist/src/api/server.js')
       ok(
         'failed payment gives nothing',
         (await days()) === 0 && (await sub('AUDIT-H')).status === 'pending'
+      );
+      await reset();
+      await pending('AUDIT-I');
+      tx['AUDIT-I'].amount = 100;
+      const underpaid = await fetch(U + '/payment/callback?reference=AUDIT-I');
+      ok(
+        'underpaid transaction refused',
+        underpaid.status === 400 && (await days()) === 0 && (await sub('AUDIT-I')).status === 'pending'
+      );
+      await reset();
+      await pending('AUDIT-J');
+      tx['AUDIT-J'].currency = 'USD';
+      const wrongCur = await fetch(U + '/payment/callback?reference=AUDIT-J');
+      ok(
+        'wrong currency refused',
+        wrongCur.status === 400 && (await days()) === 0 && (await sub('AUDIT-J')).status === 'pending'
       );
     } catch (e) {
       bad++;

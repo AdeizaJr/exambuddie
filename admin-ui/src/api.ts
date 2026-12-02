@@ -122,6 +122,15 @@ export class LoginUnavailableError extends Error {
   }
 }
 
+export async function logoutAdmin(): Promise<void> {
+  const token = getToken();
+  if (!token) return;
+  await fetch(BASE + "/logout", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  }).catch(() => {});
+}
+
 export async function changePassword(
   currentPassword: string,
   newPassword: string

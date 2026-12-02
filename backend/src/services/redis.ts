@@ -242,24 +242,51 @@ export const claimOnce = async (key: string, ttlSeconds: number): Promise<boolea
 };
 
 // ── Admin login lockout ─────────────────────────────────────────────────────────
-// Per-username, on top of the per-IP rate limit, so a password guesser spreading
-// attempts across many IPs still gets stopped. Counter resets on a successful login.
+// Keyed by (username, ip) so an external IP hammering guesses can't lock out the real
+// admin from their own IP, while still stopping repeated guessing per username+source.
+// Counter resets on a successful login.
 const ADMIN_LOGIN_MAX_FAILS = 10;
 const ADMIN_LOGIN_LOCK_SECS = 15 * 60;
-const adminLoginKey = (username: string) => `admin_login_fails:${username.toLowerCase()}`;
+const adminLoginKey = (username: string, ip = 'unknown') =>
+  `admin_login_fails:${username.toLowerCase()}:${ip}`;
 
-export const isAdminLoginLocked = async (username: string): Promise<boolean> => {
-  return Number(await client.get(adminLoginKey(username))) >= ADMIN_LOGIN_MAX_FAILS;
+export const isAdminLoginLocked = async (username: string, ip?: string): Promise<boolean> => {
+  return Number(await client.get(adminLoginKey(username, ip))) >= ADMIN_LOGIN_MAX_FAILS;
 };
 
-export const noteAdminLoginFailure = async (username: string): Promise<void> => {
-  const key = adminLoginKey(username);
+export const noteAdminLoginFailure = async (username: string, ip?: string): Promise<void> => {
+  const key = adminLoginKey(username, ip);
   const n = await client.incr(key);
   if (n === 1) await client.expire(key, ADMIN_LOGIN_LOCK_SECS);
 };
 
-export const clearAdminLoginFailures = async (username: string): Promise<void> => {
-  await client.del(adminLoginKey(username));
+export const clearAdminLoginFailures = async (username: string, ip?: string): Promise<void> => {
+  await client.del(adminLoginKey(username, ip));
+};
+
+// ── Admin JWT revocation (logout) ───────────────────────────────────────────────
+const adminRevokedKey = (jti: string) => `admin_jwt_revoked:${jti}`;
+
+export const revokeAdminToken = async (jti: string, ttlSecs: number): Promise<void> => {
+  if (!jti || ttlSecs <= 0) return;
+  await client.set(adminRevokedKey(jti), '1', { EX: Math.ceil(ttlSecs) });
+};
+
+export const isAdminTokenRevoked = async (jti: string): Promise<boolean> => {
+  if (!jti) return false;
+  return (await client.get(adminRevokedKey(jti))) !== null;
+};
+
+// ── Duel username lookup throttle ───────────────────────────────────────────────
+// Stops a user from probing arbitrary Telegram usernames or spamming duel invites.
+const DUEL_LOOKUP_MAX = 5;
+const DUEL_LOOKUP_WINDOW_SECS = 10 * 60;
+
+export const checkDuelLookupLimit = async (telegramId: number | string): Promise<boolean> => {
+  const key = `duel_lookup:${telegramId}`;
+  const n = await client.incr(key);
+  if (n === 1) await client.expire(key, DUEL_LOOKUP_WINDOW_SECS);
+  return n <= DUEL_LOOKUP_MAX;
 };
 
 // ── Mini app answer tracking ────────────────────────────────────────────────────
@@ -285,6 +312,22 @@ export const claimMiniappServed = async (telegramId: number | string, questionId
 // Whether this question is waiting for an answer. Unlike claiming, doesn't use it up.
 export const isMiniappServed = async (telegramId: number | string, questionId: number): Promise<boolean> => {
   return Boolean(await client.sIsMember(miniappServedKey(telegramId), String(questionId)));
+};
+
+export const getMiniappServedCount = async (telegramId: number | string): Promise<number> => {
+  return client.sCard(miniappServedKey(telegramId));
+};
+
+// Rate-limits how many unanswered practice questions a free user can fetch in a window,
+// stopping question-bank scraping via GET /api/miniapp/question without answering.
+const FREE_QUESTION_FETCH_MAX = 15;
+const FREE_QUESTION_FETCH_WINDOW_SECS = 10 * 60;
+
+export const checkFreeMiniappQuestionFetch = async (telegramId: number | string): Promise<boolean> => {
+  const key = `miniapp:qfetch:${telegramId}`;
+  const n = await client.incr(key);
+  if (n === 1) await client.expire(key, FREE_QUESTION_FETCH_WINDOW_SECS);
+  return n <= FREE_QUESTION_FETCH_MAX;
 };
 
 // Drops any of these ids from the served list (e.g. once the bookmarks view has shown
@@ -471,6 +514,8 @@ export const deleteUserData = async (telegramId: number | string): Promise<void>
     `challenge_result:${telegramId}`,
     `flag_note:${telegramId}`,
     `data_export:${telegramId}`,
+    `duel_lookup:${telegramId}`,
+    `miniapp:qfetch:${telegramId}`,
     miniappServedKey(telegramId),
   ];
   for await (const key of client.scanIterator({ MATCH: `sublimit:${telegramId}:*`, COUNT: 500 })) {

@@ -121,10 +121,23 @@ export async function handleBugReport(ctx: any, bot: any): Promise<void> {
   forwardInBackground(forwards);
 }
 
+const ALLOWED_BUG_PHOTO_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+const MAX_BUG_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MB
+
 // The screenshot in a message: largest size of a photo, or an image sent as a file.
 export function bugScreenshot(message: any): { fileId: string; asDocument: boolean } | null {
-  if (message?.photo?.length) return { fileId: message.photo[message.photo.length - 1].file_id, asDocument: false };
-  if (message?.document?.mime_type?.startsWith('image/')) return { fileId: message.document.file_id, asDocument: true };
+  if (message?.photo?.length) {
+    const largest = message.photo[message.photo.length - 1];
+    if (largest.file_size && largest.file_size > MAX_BUG_PHOTO_BYTES) return null;
+    return { fileId: largest.file_id, asDocument: false };
+  }
+  if (
+    message?.document?.mime_type &&
+    ALLOWED_BUG_PHOTO_MIMES.has(message.document.mime_type) &&
+    (!message.document.file_size || message.document.file_size <= MAX_BUG_PHOTO_BYTES)
+  ) {
+    return { fileId: message.document.file_id, asDocument: true };
+  }
   return null;
 }
 

@@ -756,7 +756,7 @@ export function formatExplanation(rawText: string, subject?: string): string {
       // lookbehind skips closing tags ("</b>") and URL "//".
       .replace(/(?<![A-Za-z0-9<\/:])\/(?=[A-Za-z0-9])/g, '⁄')
       .replace(/&(?!(?:amp|lt|gt|quot|#39);)/g, '&amp;')
-      .replace(/<(?!\/?(?:b|i|u|code)\b)/g, '&lt;');
+      .replace(/<(?!\/?(?:b|i|u|code)>)/g, '&lt;');
   }
   // General pre-formatting — works across all subjects. Escape raw HTML metacharacters up
   // front: math/economics explanations routinely contain literal "<"/">" as inequality

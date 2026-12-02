@@ -137,9 +137,15 @@ export async function handleOnboardYear(ctx: any): Promise<void> {
   });
 }
 
+const VALID_EXAM_TYPES = new Set(['WAEC', 'JAMB', 'NECO', 'ALL']);
+
 // Step 2 — Exam type selected → move to subjects
 export async function handleExamType(ctx: any): Promise<void> {
   const examType = ctx.callbackQuery.data.split(':')[2];
+  if (!VALID_EXAM_TYPES.has(examType)) {
+    await ctx.answerCbQuery('Invalid exam type.', { show_alert: true });
+    return;
+  }
   await ctx.answerCbQuery();
 
   // Settings → "Change Exam Type" reuses this same callback data, but an existing user
@@ -189,6 +195,10 @@ export async function handleExamType(ctx: any): Promise<void> {
 // Toggle subject selection
 export async function handleSubjectToggle(ctx: any): Promise<void> {
   const subject = ctx.callbackQuery.data.split(':')[2];
+  if (!subject || !Object.hasOwn(fmt.SUBJECT_MAP, subject)) {
+    await ctx.answerCbQuery('Invalid subject.', { show_alert: true });
+    return;
+  }
 
   // English is compulsory — cannot be deselected
   if (subject === 'english') {
@@ -323,8 +333,13 @@ async function maybeSendBeatYourInviter(ctx: any, user: any): Promise<void> {
 }
 
 export async function handleContact(ctx: any): Promise<void> {
-  const phone = ctx.message?.contact?.phone_number;
+  const contact = ctx.message?.contact;
+  const phone = contact?.phone_number;
   if (!phone) return;
+  if (contact.user_id && contact.user_id !== ctx.from.id) {
+    await ctx.reply('Please use the button to share your own phone number.');
+    return;
+  }
 
   if (!(await redis.getPhonePending(ctx.from.id))) return;
 
@@ -587,7 +602,7 @@ export async function handleSettingsPhone(ctx: any): Promise<void> {
   await redis.setPhonePending(ctx.from.id);
 
   const prompt = user.phone_number
-    ? `📱 <b>Update Phone Number</b>\n\nCurrent: <code>${user.phone_number}</code>\n\nTap the button below to share your updated number.`
+    ? `📱 <b>Update Phone Number</b>\n\nCurrent: <code>${fmt.escHtml(user.phone_number)}</code>\n\nTap the button below to share your updated number.`
     : '📱 <b>Add Phone Number</b>\n\nTap the button below to share your phone number.';
 
   await ctx.reply(prompt, {
@@ -628,7 +643,12 @@ export async function handleSettingsReminder(ctx: any): Promise<void> {
 export async function handleReminderSet(ctx: any): Promise<void> {
   await ctx.answerCbQuery();
   const parts = ctx.callbackQuery.data.split(':');
-  const hour = parts[3] === 'off' ? null : parseInt(parts[3], 10);
+  const isOff = parts[2] === 'off' || parts[3] === 'off';
+  const hour = isOff ? null : parseInt(parts[3], 10);
+  if (hour !== null && (!Number.isInteger(hour) || hour < 0 || hour > 23)) {
+    await ctx.reply('Invalid reminder hour. Please pick a time from the menu.');
+    return;
+  }
   const user = await db.getUser(ctx.from.id);
   if (!user) { await ctx.reply('Something went wrong.'); return; }
 
