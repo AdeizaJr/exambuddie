@@ -730,9 +730,21 @@ export async function snapshotLeaderboard(): Promise<number> {
 }
 
 export async function getLastWeekSnapshot(): Promise<LeaderboardEntry[]> {
-  return getLeaderboardSnapshot(
-    new Date(Date.now() - 7 * 86400000).toISOString().split('T')[0]
+  // Snapshots are keyed by Monday in Africa/Lagos (WAT), so look up last week's WAT Monday.
+  const { rows } = await pool.query(
+    `SELECT rank, telegram_id, first_name, correct, total, accuracy
+     FROM leaderboard_snapshots
+     WHERE week_start = (date_trunc('week', now() at time zone 'Africa/Lagos')::date - 7)
+     ORDER BY rank ASC`
   );
+  return rows.map(r => ({
+    rank: parseInt(r.rank),
+    telegram_id: parseInt(r.telegram_id),
+    first_name: r.first_name,
+    correct: parseInt(r.correct),
+    total: parseInt(r.total),
+    accuracy: parseFloat(r.accuracy),
+  }));
 }
 
 export async function getLeaderboardSnapshot(weekStart: string): Promise<LeaderboardEntry[]> {

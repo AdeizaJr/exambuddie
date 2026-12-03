@@ -44,7 +44,7 @@ function formatLastWeek(entries: db.LeaderboardEntry[]): string {
   const rows = entries.map(e =>
     `${rankLabel(e.rank)} <b>${escHtml(e.first_name)}</b> — ${e.accuracy}% (${e.correct}/${e.total})`
   );
-  return `📜 <b>Last Week\'s Leaderboard</b>\n\n${rows.join('\n')}`;
+  return `📜 <b>Last Week's Leaderboard</b>\n\n${rows.join('\n')}`;
 }
 
 export async function handleLeaderboard(ctx: any): Promise<void> {
@@ -76,6 +76,7 @@ export async function handleLeaderboard(ctx: any): Promise<void> {
 }
 
 export async function handleLastWeekLeaderboard(ctx: any): Promise<void> {
+  await ctx.answerCbQuery().catch(() => {});
   const entries = await db.getLastWeekSnapshot();
   await ctx.editMessageText(formatLastWeek(entries), {
     parse_mode: 'HTML',
@@ -91,6 +92,7 @@ export async function handleLastWeekLeaderboard(ctx: any): Promise<void> {
 }
 
 export async function handleCurrentLeaderboard(ctx: any): Promise<void> {
+  await ctx.answerCbQuery().catch(() => {});
   const [entries, rank] = await Promise.all([
     db.getLeaderboard(),
     db.getLeaderboardRank(ctx.from.id),

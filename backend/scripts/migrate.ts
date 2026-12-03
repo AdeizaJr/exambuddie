@@ -673,6 +673,10 @@ const migrations = [
   // ── Admin session revocation (2026-11-28): admin tokens issued before this time are
   // rejected, so a password change logs out every other session. NULL = never changed.
   `ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ DEFAULT NULL`,
+
+  // ── Abandoned-checkout recovery (2026-12-03): tracks last gentle follow-up after an
+  // unpaid pending subscription so we never nag more than once per 7 days.
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS checkout_nudge_sent_at TIMESTAMPTZ DEFAULT NULL`,
 ];
 
 async function migrate(): Promise<void> {

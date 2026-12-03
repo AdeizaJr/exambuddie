@@ -342,6 +342,8 @@ export const forfeitMiniappServed = async (telegramId: number | string, question
 // each other). /quiz/complete scores from these, never from anything the client sends.
 export interface MiniappQuizSession {
   userId: number;
+  subject?: string;
+  startTime?: number;
   questionIds: number[];
 }
 const miniappQuizKey = (sessionId: string) => `miniapp:quiz:${sessionId}`;

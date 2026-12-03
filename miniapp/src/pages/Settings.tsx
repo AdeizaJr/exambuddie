@@ -5,11 +5,7 @@ import LoadingScreen from '../components/LoadingScreen';
 import { haptic } from '../telegram';
 import { SUBJECT_LABELS } from '../components/SubjectPicker';
 
-const ALL_SUBJECTS = [
-  'math', 'english', 'biology', 'chemistry', 'physics', 'geography',
-  'economics', 'government', 'accounts', 'commerce', 'crk', 'irk',
-  'literature', 'agric', 'further-math', 'data-processing', 'computer', 'pe',
-];
+const ALL_SUBJECTS = Object.keys(SUBJECT_LABELS);
 
 const EXAM_TYPES = ['WAEC', 'JAMB', 'NECO'];
 
@@ -43,7 +39,7 @@ export default function Settings() {
   }
 
   function toggleSubject(s: string) {
-    if (!user || saving) return; // one save at a time, so they can't overwrite each other
+    if (!user || saving || s === 'english') return; // English is compulsory; one save at a time
     haptic('selection');
     const current = user.subjects || [];
     const next = current.includes(s) ? current.filter(x => x !== s) : [...current, s];
@@ -66,7 +62,7 @@ export default function Settings() {
       {/* Profile card */}
       <div className="bg-white/70 rounded-2xl p-4 border border-gray-100 shadow-sm mb-5 flex items-center gap-3">
         <div className="w-12 h-12 rounded-full bg-[var(--tg-button)] flex items-center justify-center text-white font-bold text-lg">
-          {user.first_name[0]}
+          {(user.first_name || 'S')[0]}
         </div>
         <div>
           <p className="font-semibold text-[var(--tg-text)]">{user.first_name}</p>
@@ -117,17 +113,19 @@ export default function Settings() {
       <Section title={`Subjects (${user.subjects?.length || 0} selected)`}>
         <div className="grid grid-cols-2 gap-2">
           {ALL_SUBJECTS.map(s => {
-            const active = user.subjects?.includes(s);
+            const compulsory = s === 'english';
+            const active = compulsory || user.subjects?.includes(s);
             return (
               <button key={s}
                 onClick={() => toggleSubject(s)}
+                disabled={compulsory || saving}
                 aria-pressed={active}
                 className={`px-3 py-2.5 rounded-xl text-sm font-medium border transition-colors text-left ${
                   active
                     ? 'border-[var(--tg-button)] bg-blue-50 text-[var(--tg-button)]'
                     : 'border-gray-200 bg-white/60 text-[var(--tg-text)]'
-                }`}>
-                {active ? '✓ ' : ''}{SUBJECT_LABELS[s] || s}
+                } ${compulsory ? 'opacity-80 cursor-default' : ''}`}>
+                {active ? '✓ ' : ''}{SUBJECT_LABELS[s] || s}{compulsory ? ' (compulsory)' : ''}
               </button>
             );
           })}

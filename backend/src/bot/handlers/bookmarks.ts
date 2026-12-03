@@ -31,9 +31,16 @@ async function sendBookmarkQuestion(
 export async function handleBookmarkToggle(ctx: any): Promise<void> {
   const parts = ctx.callbackQuery.data.split(':');
   const questionId = parseInt(parts[2], 10);
+  if (!Number.isSafeInteger(questionId) || questionId <= 0) {
+    await ctx.answerCbQuery().catch(() => {});
+    return;
+  }
 
   const user = await db.getUser(ctx.from.id);
-  if (!user) return;
+  if (!user) {
+    await ctx.answerCbQuery().catch(() => {});
+    return;
+  }
 
   const already = await db.isBookmarked(user.id, questionId);
   if (already) {

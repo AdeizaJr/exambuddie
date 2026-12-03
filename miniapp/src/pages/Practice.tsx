@@ -117,36 +117,61 @@ export default function Practice() {
     setTopic(null);
 
     if (isDrill) {
-      api.getWeakTopics(s).then(setWeakTopics);
+      setLoading(true);
+      try {
+        const weak = await api.getWeakTopics(s);
+        setWeakTopics(weak);
+        if (weak.length === 0) {
+          setNotice(
+            `No weak topics detected in ${SUBJECT_LABELS[s] || s} yet. Answer a few questions in Practice mode first so we can spot your weak areas!`
+          );
+        }
+      } catch (e) {
+        showError(e);
+      } finally {
+        setLoading(false);
+      }
       return;
     }
 
     const et = user?.plan === 'premium' ? examType : (user?.exam_type || 'WAEC');
     if (user?.plan !== 'premium') setExamType(et);
 
+    if (user?.plan === 'premium' && !examType) {
+      setStage('examtype');
+      return;
+    }
+
     // Fetch topics and show picker if any exist
-    const topicList = await api.getTopics(s, et);
-    if (topicList.length > 0) {
-      setTopics(topicList);
-      if (user?.plan === 'premium' && !examType) {
-        setStage('examtype');
-      } else {
+    setLoading(true);
+    try {
+      const topicList = await api.getTopics(s, et);
+      if (topicList.length > 0) {
+        setTopics(topicList);
         setStage('topic');
+      } else {
+        await loadQuestion(s, et, null);
       }
-    } else {
-      if (user?.plan === 'premium') { setStage('examtype'); }
-      else { loadQuestion(s, et, null); }
+    } catch (e) {
+      showError(e);
+    } finally {
+      setLoading(false);
     }
   }
 
-  function handleExamType(et: string) {
+  async function handleExamType(et: string) {
     haptic('light');
     setExamType(et);
-    // Fetch topics after exam type is chosen
-    api.getTopics(subject, et).then(topicList => {
+    setLoading(true);
+    try {
+      const topicList = await api.getTopics(subject, et);
       if (topicList.length > 0) { setTopics(topicList); setStage('topic'); }
       else { setStage('timer'); }
-    });
+    } catch (e) {
+      showError(e);
+    } finally {
+      setLoading(false);
+    }
   }
 
   function handleTopic(t: string | null) {
@@ -232,12 +257,17 @@ export default function Practice() {
     setLoading(true);
     try {
       const qs = await api.getDrillQuestions(subject, topic);
-      if (!qs.length) return;
+      if (!qs.length) {
+        setDrillTopic('');
+        setNotice(`No drill questions found for "${topic}" right now. Try another topic or Practise mode.`);
+        return;
+      }
       setDrillQuestions(qs);
       setDrillIndex(0);
       setQuestion(qs[0]);
       setStage('question');
     } catch (e) {
+      setDrillTopic('');
       showError(e);
     } finally { setLoading(false); }
   }
@@ -402,7 +432,22 @@ export default function Practice() {
             <p className="text-xs text-[var(--tg-hint)]">Accuracy</p>
           </div>
         </div>
-        <button onClick={() => { setStage('subject'); setUsedIds([]); setQNum(1); setCorrect(0); setTotal(0); setTopic(null); setTopics([]); }}
+        <button
+          onClick={() => {
+            setStage('subject');
+            setSubject('');
+            setExamType('');
+            setUsedIds([]);
+            setQNum(1);
+            setCorrect(0);
+            setTotal(0);
+            setTopic(null);
+            setTopics([]);
+            setWeakTopics([]);
+            setDrillTopic('');
+            setDrillQuestions([]);
+            setDrillIndex(0);
+          }}
           className="w-full max-w-xs py-3 rounded-2xl font-bold text-[var(--tg-button-text)]"
           style={{ background: 'var(--tg-button)' }}>
           New Session

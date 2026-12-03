@@ -23,8 +23,8 @@ export function examTable(examType: string): Record<string, string> {
 }
 
 function todayIso(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  // Africa/Lagos (WAT = UTC+1) so exam-day checks align with Nigerian midnight
+  return new Date(Date.now() + 60 * 60 * 1000).toISOString().split('T')[0];
 }
 
 // Which of a user's subjects (if any) have their exam sitting today. JAMB is a single
@@ -37,10 +37,10 @@ export function todaysExamSubjects(examType: string, userSubjects: string[]): st
   return userSubjects.filter(s => table[s] === today);
 }
 
-function daysUntil(date: Date): number {
-  const now = new Date();
-  const diff = date.setHours(0, 0, 0, 0) - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  return Math.ceil(diff / 86400000);
+function daysUntil(iso: string): number {
+  const targetMs = Date.parse(`${iso}T00:00:00Z`);
+  const todayMs = Date.parse(`${todayIso()}T00:00:00Z`);
+  return Math.round((targetMs - todayMs) / 86400000);
 }
 
 function urgencyLabel(days: number): string {
@@ -83,7 +83,7 @@ export async function handleTimetable(ctx: any): Promise<void> {
     text += `<i>Your exam dates will show here once ${board} publishes the official timetable. Until then, keep practising daily so you're ready whenever it starts.</i>`;
   } else if (board === 'JAMB') {
     const jambIso = EXAM_SEASON.jamb!;
-    const days = daysUntil(new Date(jambIso));
+    const days = daysUntil(jambIso);
     text += `🎯 <b>JAMB UTME:</b> ${formatDate(jambIso)} — <b>${urgencyLabel(days)}</b>\n`;
     text += `\n<i>JAMB CBT tests all your subjects on the same day.</i>`;
   } else {
@@ -99,7 +99,7 @@ export async function handleTimetable(ctx: any): Promise<void> {
     if (userSubjectEntries.length > 0) {
       text += `<b>Your Subjects:</b>\n`;
       for (const [s, iso] of userSubjectEntries) {
-        const days = daysUntil(new Date(iso));
+        const days = daysUntil(iso);
         const emoji = SUBJECT_EMOJI[s] || '📖';
         const name = SUBJECT_MAP[s] || s;
         text += `${emoji} <b>${name}</b>: ${formatDate(iso)} — ${urgencyLabel(days)}\n`;
@@ -114,7 +114,7 @@ export async function handleTimetable(ctx: any): Promise<void> {
     if (otherEntries.length > 0) {
       text += `\n<b>Other Subjects:</b>\n`;
       for (const [s, iso] of otherEntries) {
-        const days = daysUntil(new Date(iso));
+        const days = daysUntil(iso);
         const emoji = SUBJECT_EMOJI[s] || '📖';
         const name = SUBJECT_MAP[s] || s;
         text += `${emoji} ${name}: ${formatDate(iso)} — ${urgencyLabel(days)}\n`;
