@@ -447,6 +447,27 @@ export async function getQuizQuestionsMulti(
   return combined.slice(0, limit);
 }
 
+export async function getJambSubjectCounts(): Promise<{ subject: string; count: number }[]> {
+  const { rows } = await pool.query<{ subject: string; count: number }>(
+    `SELECT subject, COUNT(*)::int AS count
+     FROM questions
+     WHERE exam_type = 'JAMB' AND is_active = TRUE
+     GROUP BY subject
+     HAVING COUNT(*) > 0
+     ORDER BY count DESC, subject ASC`
+  );
+  return rows;
+}
+
+export async function getQuestionsByIds(ids: number[]): Promise<Question[]> {
+  if (!ids.length) return [];
+  const { rows } = await pool.query<Question>(
+    `SELECT * FROM questions WHERE id = ANY($1::int[])`,
+    [ids]
+  );
+  return rows;
+}
+
 export async function logAttempt({
   userId,
   questionId,
@@ -462,6 +483,23 @@ export async function logAttempt({
   );
 }
 
+export async function logAttemptsBatch(entries: AttemptLog[]): Promise<void> {
+  if (!entries.length) return;
+  const values: unknown[] = [];
+  const placeholders: string[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    const base = i * 6;
+    placeholders.push(`($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5}, $${base + 6})`);
+    values.push(e.userId, e.questionId, e.selectedOption, e.isCorrect, e.sessionId, e.timeTakenMs || 0);
+  }
+  await pool.query(
+    `INSERT INTO attempts (user_id, question_id, selected_option, is_correct, session_id, time_taken_ms)
+     VALUES ${placeholders.join(', ')}`,
+    values
+  );
+}
+
 export async function saveQuizSession({
   sessionId,
   userId,
@@ -471,6 +509,7 @@ export async function saveQuizSession({
   startTime,
   endTime,
   mode = 'quiz',
+  timeLimitSecs = 3000,
 }: {
   sessionId: string;
   userId: number;
@@ -481,12 +520,13 @@ export async function saveQuizSession({
   endTime: number;
   // 'diagnostic' for the first-session check-up, so it stays out of quiz history
   mode?: 'quiz' | 'diagnostic';
+  timeLimitSecs?: number;
 }): Promise<void> {
   await pool.query(
     `INSERT INTO sessions (id, user_id, mode, subject, total_questions, correct_count, started_at, ended_at, time_limit_secs)
-     VALUES ($1, $2, $8, $3, $4, $5, to_timestamp($6 / 1000.0), to_timestamp($7 / 1000.0), 3000)
+     VALUES ($1, $2, $8, $3, $4, $5, to_timestamp($6 / 1000.0), to_timestamp($7 / 1000.0), $9)
      ON CONFLICT (id) DO NOTHING`,
-    [sessionId, userId, subject, totalQuestions, correctCount, startTime, endTime, mode]
+    [sessionId, userId, subject, totalQuestions, correctCount, startTime, endTime, mode, timeLimitSecs]
   );
 }
 

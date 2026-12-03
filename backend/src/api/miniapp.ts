@@ -4,6 +4,7 @@ import { v4 as uuidv4 } from 'uuid';
 import * as db from '../db';
 import * as redis from '../services/redis';
 import * as referrals from '../services/referrals';
+import { jambEstimate, mockGrade } from '../services/shareCard';
 import { formatExplanation, MAX_SUBJECTS, SUBJECT_MAP, SUBJECT_Q_LIMIT } from '../bot/formatter';
 import { catchAsyncErrors } from './asyncErrors';
 
@@ -380,6 +381,278 @@ router.post('/quiz/complete', requireAuth, async (req: Request, res: Response) =
   }
 
   res.json({ sessionId, correct, total, accuracy, durationSecs: safeDurationSecs });
+});
+
+// ── JAMB CBT Simulator ─────────────────────────────────────────────────────────
+// Authentic 4-subject UTME mock: English (60q full / 30q mini) + 3 electives
+// (40q full / 20q mini), 2h / 1h timer, free navigation/editing during the exam,
+// and single server-side grading on final submit.
+const JAMB_MODES = {
+  full: { englishLimit: 60, electiveLimit: 40, timeLimitSecs: 120 * 60 },
+  mini: { englishLimit: 30, electiveLimit: 20, timeLimitSecs: 60 * 60 },
+} as const;
+
+const MIN_JAMB_SUBJECT_QS = 5;
+
+// ── GET /api/miniapp/jamb/subjects ─────────────────────────────────────────────
+router.get('/jamb/subjects', requireAuth, async (_req: Request, res: Response) => {
+  const counts = await db.getJambSubjectCounts();
+  const known = counts
+    .filter((row) => Object.hasOwn(SUBJECT_MAP, row.subject) && row.count >= MIN_JAMB_SUBJECT_QS)
+    .map((row) => ({
+      subject: row.subject,
+      label: SUBJECT_MAP[row.subject],
+      count: Number(row.count),
+    }));
+  known.sort((a, b) => {
+    if (a.subject === 'english') return -1;
+    if (b.subject === 'english') return 1;
+    return b.count - a.count || a.label.localeCompare(b.label);
+  });
+  res.json({ subjects: known });
+});
+
+// ── POST /api/miniapp/jamb/start ───────────────────────────────────────────────
+router.post('/jamb/start', requireAuth, async (req: Request, res: Response) => {
+  const user = (req as any).user;
+  if (user.plan !== 'premium') return res.status(403).json({ error: 'Premium required' });
+
+  const { subjects, mode: rawMode } = req.body ?? {};
+  const mode: 'full' | 'mini' = rawMode === undefined ? 'full' : rawMode;
+  if (mode !== 'full' && mode !== 'mini') {
+    return res.status(400).json({ error: 'mode must be "full" or "mini"' });
+  }
+
+  if (!Array.isArray(subjects) || !subjects.every((s) => typeof s === 'string' && Object.hasOwn(SUBJECT_MAP, s))) {
+    return res.status(400).json({ error: 'Please select 4 valid JAMB subjects (English + 3 electives)' });
+  }
+
+  // English is always compulsory and listed first in UTME
+  const ordered = ['english', ...new Set<string>(subjects.filter((s) => s !== 'english'))];
+  if (ordered.length !== 4) {
+    return res.status(400).json({ error: 'JAMB CBT requires Use of English plus 3 other subjects (4 total)' });
+  }
+
+  const cfg = JAMB_MODES[mode];
+  const fetched = await Promise.all(
+    ordered.map((subj) =>
+      db.getQuizQuestions('JAMB', subj, subj === 'english' ? cfg.englishLimit : cfg.electiveLimit)
+    )
+  );
+
+  for (let i = 0; i < ordered.length; i++) {
+    if (fetched[i].length < MIN_JAMB_SUBJECT_QS) {
+      return res.status(404).json({
+        error: `Not enough JAMB questions available for ${SUBJECT_MAP[ordered[i]]}. Please pick another subject.`,
+      });
+    }
+  }
+
+  const sessionId = uuidv4();
+  const questionIdsBySubject: Record<string, number[]> = {};
+  const questionIds: number[] = [];
+  const sections = ordered.map((subj, idx) => {
+    const qs = fetched[idx];
+    const ids = qs.map((q) => q.id);
+    questionIdsBySubject[subj] = ids;
+    questionIds.push(...ids);
+    return {
+      subject: subj,
+      label: SUBJECT_MAP[subj],
+      questions: qs.map(toUnansweredQuestion),
+    };
+  });
+
+  await redis.saveMiniappJamb(sessionId, {
+    userId: user.id,
+    telegramId: (req as any).telegramId,
+    mode,
+    subjects: ordered,
+    questionIdsBySubject,
+    questionIds,
+    startTime: Date.now(),
+    timeLimitSecs: cfg.timeLimitSecs,
+  });
+  await db.updateStreak((req as any).telegramId);
+
+  res.json({
+    sessionId,
+    mode,
+    timeLimitSecs: cfg.timeLimitSecs,
+    totalQuestions: questionIds.length,
+    sections,
+  });
+});
+
+// ── POST /api/miniapp/jamb/submit ──────────────────────────────────────────────
+router.post('/jamb/submit', requireAuth, async (req: Request, res: Response) => {
+  const user = (req as any).user;
+  if (user.plan !== 'premium') return res.status(403).json({ error: 'Premium required' });
+
+  const { sessionId, answers, durationSecs } = req.body ?? {};
+  if (typeof sessionId !== 'string' || !sessionId) {
+    return res.status(400).json({ error: 'sessionId required' });
+  }
+  if (answers !== undefined && (typeof answers !== 'object' || answers === null || Array.isArray(answers))) {
+    return res.status(400).json({ error: 'answers must be an object mapping questionId to option' });
+  }
+
+  const session = await redis.getMiniappJamb(sessionId);
+  if (!session || session.userId !== user.id) {
+    return res.status(404).json({ error: 'JAMB mock session not found or expired' });
+  }
+
+  // Atomic one-time claim so double-taps or retries cannot log duplicate attempts
+  if (!(await redis.claimMiniappJambSubmission(sessionId))) {
+    return res.status(409).json({ error: 'This JAMB mock exam has already been submitted' });
+  }
+
+  const rows = await db.getQuestionsByIds(session.questionIds);
+  const byId = new Map(rows.map((q) => [q.id, q]));
+  const answerMap: Record<string, unknown> = answers ?? {};
+
+  const attemptLogs: Array<{
+    userId: number;
+    questionId: number;
+    selectedOption: string;
+    isCorrect: boolean;
+    sessionId: string;
+    timeTakenMs: number;
+  }> = [];
+
+  const review: Record<
+    string,
+    {
+      selected: string;
+      correct: string;
+      isCorrect: boolean;
+      explanation: string | null;
+      explanation_html: string | null;
+    }
+  > = {};
+
+  const topicBuckets = new Map<string, { subject: string; topic: string; wrong: number; total: number }>();
+
+  let totalCorrect = 0;
+  let totalAnswered = 0;
+  let totalQuestions = 0;
+
+  const subjectResults = session.subjects.map((subj) => {
+    const ids = session.questionIdsBySubject[subj] || [];
+    let correct = 0;
+    let answered = 0;
+    let total = 0;
+
+    for (const qid of ids) {
+      const q = byId.get(qid);
+      if (!q) continue;
+      total++;
+      totalQuestions++;
+
+      const raw = answerMap[String(qid)];
+      const normalized = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
+      const selected = VALID_OPTIONS.has(normalized) ? normalized : '';
+      if (selected) {
+        answered++;
+        totalAnswered++;
+      }
+
+      const isCorrect = selected !== '' && selected === q.correct_option;
+      if (isCorrect) {
+        correct++;
+        totalCorrect++;
+      }
+
+      const cleanTopic = (q.topic || '').trim();
+      if (cleanTopic && cleanTopic.toLowerCase() !== 'general') {
+        const tKey = `${subj}::${cleanTopic.toLowerCase()}`;
+        const bucket = topicBuckets.get(tKey) ?? { subject: subj, topic: cleanTopic, wrong: 0, total: 0 };
+        bucket.total++;
+        if (!isCorrect) bucket.wrong++;
+        topicBuckets.set(tKey, bucket);
+      }
+
+      attemptLogs.push({
+        userId: user.id,
+        questionId: q.id,
+        selectedOption: selected,
+        isCorrect,
+        sessionId,
+        timeTakenMs: 0,
+      });
+
+      review[String(q.id)] = {
+        selected,
+        correct: q.correct_option,
+        isCorrect,
+        explanation: q.explanation ?? null,
+        explanation_html: q.explanation ? formatExplanation(q.explanation, q.subject) : null,
+      };
+    }
+
+    const accuracy = total > 0 ? Math.round((correct / total) * 100) : 0;
+    return {
+      subject: subj,
+      label: SUBJECT_MAP[subj] || subj,
+      correct,
+      answered,
+      total,
+      accuracy,
+      jambScore: accuracy,
+    };
+  });
+
+  const est = jambEstimate(subjectResults.map((s) => ({ name: s.label, correct: s.correct, total: s.total })));
+  const overallAccuracy = totalQuestions > 0 ? Math.round((totalCorrect / totalQuestions) * 100) : 0;
+  const scorePct = est.max > 0 ? Math.round((est.score / est.max) * 100) : overallAccuracy;
+  const grade = mockGrade(scorePct);
+
+  const endTime = Date.now();
+  const elapsedSecs = Math.max(0, Math.round((endTime - session.startTime) / 1000));
+  const rawDur = Number(durationSecs);
+  const safeDurationSecs = Number.isFinite(rawDur)
+    ? Math.min(session.timeLimitSecs + 300, Math.max(0, Math.round(rawDur)))
+    : Math.min(session.timeLimitSecs, elapsedSecs);
+
+  const weakTopics = [...topicBuckets.values()]
+    .filter((b) => b.wrong > 0)
+    .sort((a, b) => b.wrong / b.total - a.wrong / a.total || b.wrong - a.wrong)
+    .slice(0, 5);
+
+  await db.logAttemptsBatch(attemptLogs);
+  if (totalQuestions > 0) {
+    await db
+      .saveQuizSession({
+        sessionId,
+        userId: user.id,
+        subject: '__jamb_mock__',
+        totalQuestions,
+        correctCount: totalCorrect,
+        startTime: session.startTime,
+        endTime,
+        timeLimitSecs: session.timeLimitSecs,
+      })
+      .catch((err) => console.error('[miniapp] saveQuizSession(jamb) failed:', err.message));
+  }
+
+  const telegram = req.app.locals.telegram;
+  if (telegram) referrals.rewardReferrer(user, telegram);
+
+  res.json({
+    sessionId,
+    mode: session.mode,
+    jambScore: est.score,
+    maxScore: est.max,
+    grade,
+    correct: totalCorrect,
+    answered: totalAnswered,
+    total: totalQuestions,
+    accuracy: overallAccuracy,
+    durationSecs: safeDurationSecs,
+    subjects: subjectResults,
+    weakTopics,
+    review,
+  });
 });
 
 // ── GET /api/miniapp/topics ────────────────────────────────────────────────────

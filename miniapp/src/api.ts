@@ -1,5 +1,14 @@
 import { tg } from './telegram';
-import type { User, Question, Stats, QuizResult } from './types';
+import type {
+  User,
+  Question,
+  Stats,
+  QuizResult,
+  JambMode,
+  JambSubjectOption,
+  JambStartResponse,
+  JambSubmitResponse,
+} from './types';
 
 export interface AnswerResult {
   ok: boolean;
@@ -145,4 +154,22 @@ export const api = {
 
   getLeaderboard: () =>
     req<{ entries: LeaderboardEntry[]; myRank: number | null }>('GET', '/leaderboard'),
+
+  getJambSubjects: () => {
+    const cached = cacheGet<{ subjects: JambSubjectOption[] }>('jamb:subjects');
+    if (cached) return Promise.resolve(cached);
+    return req<{ subjects: JambSubjectOption[] }>('GET', '/jamb/subjects').then((data) => {
+      cacheSet('jamb:subjects', data, 300_000);
+      return data;
+    });
+  },
+
+  startJambMock: (body: { subjects: string[]; mode: JambMode }) =>
+    req<JambStartResponse>('POST', '/jamb/start', body),
+
+  submitJambMock: (body: {
+    sessionId: string;
+    answers: Record<string, string>;
+    durationSecs: number;
+  }) => req<JambSubmitResponse>('POST', '/jamb/submit', body),
 };

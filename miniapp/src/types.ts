@@ -58,3 +58,59 @@ export interface QuizResult {
 }
 
 export type ExamType = 'WAEC' | 'JAMB' | 'NECO';
+
+export type JambMode = 'full' | 'mini';
+
+export interface JambSubjectOption {
+  subject: string;
+  label: string;
+  count: number;
+}
+
+export interface JambSection {
+  subject: string;
+  label: string;
+  questions: Question[];
+}
+
+export interface JambStartResponse {
+  sessionId: string;
+  mode: JambMode;
+  timeLimitSecs: number;
+  totalQuestions: number;
+  sections: JambSection[];
+}
+
+export interface JambSubjectResult {
+  subject: string;
+  label: string;
+  correct: number;
+  answered: number;
+  total: number;
+  accuracy: number;
+  jambScore: number;
+}
+
+export interface JambReviewItem {
+  selected: string;
+  correct: string;
+  isCorrect: boolean;
+  explanation: string | null;
+  explanation_html: string | null;
+}
+
+export interface JambSubmitResponse {
+  sessionId: string;
+  mode: JambMode;
+  jambScore: number;
+  maxScore: number;
+  grade: string;
+  correct: number;
+  answered: number;
+  total: number;
+  accuracy: number;
+  durationSecs: number;
+  subjects: JambSubjectResult[];
+  weakTopics: { subject: string; topic: string; wrong: number; total: number }[];
+  review: Record<string, JambReviewItem>;
+}

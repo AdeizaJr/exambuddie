@@ -6,6 +6,7 @@ import LoadingScreen from './components/LoadingScreen';
 
 const Practice = lazy(() => import('./pages/Practice'));
 const Quiz = lazy(() => import('./pages/Quiz'));
+const JambMock = lazy(() => import('./pages/JambMock'));
 const Stats = lazy(() => import('./pages/Stats'));
 const Settings = lazy(() => import('./pages/Settings'));
 const Bookmarks = lazy(() => import('./pages/Bookmarks'));
@@ -19,6 +20,7 @@ export default function App() {
           <Route path="/" element={<Home />} />
           <Route path="/practice" element={<Practice />} />
           <Route path="/quiz" element={<Quiz />} />
+          <Route path="/jamb" element={<JambMock />} />
           <Route path="/stats" element={<Stats />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/bookmarks" element={<Bookmarks />} />
