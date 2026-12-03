@@ -62,6 +62,28 @@ export async function handleStatsFilter(ctx: any): Promise<void> {
   });
 }
 
+async function sendCheckoutLink(ctx: any, user: User, plan: string): Promise<void> {
+  const [{ link, txRef }, userStats] = await Promise.all([
+    payments.createPaymentLink(user, plan),
+    db.getUserStats(user.id).catch(() => null),
+  ]);
+  const planInfo = payments.getPlans()[plan];
+  await ctx.reply(
+    fmt.paymentLinkMessage(link, planInfo.label, txRef, currentPremiumEnd(user)),
+    {
+      parse_mode: 'HTML',
+      disable_web_page_preview: true,
+      reply_markup: fmt.paymentLinkKeyboard({
+        link,
+        planLabel: planInfo.label,
+        examType: user.exam_type,
+        totalAttempts: userStats ? Number(userStats.total_attempts) : 0,
+        accuracy: userStats ? Number(userStats.accuracy) : 0,
+      }),
+    }
+  );
+}
+
 // Called from bot.start() when user arrives via landing page deep link
 export async function handleSubscribeDeepLink(ctx: any, plan: string): Promise<void> {
   const user = await db.upsertUser(ctx);
@@ -71,12 +93,7 @@ export async function handleSubscribeDeepLink(ctx: any, plan: string): Promise<v
     return;
   }
   try {
-    const { link, txRef } = await payments.createPaymentLink(user, plan);
-    const planInfo = payments.getPlans()[plan];
-    await ctx.reply(
-      fmt.paymentLinkMessage(link, planInfo.label, txRef, currentPremiumEnd(user)),
-      { parse_mode: 'HTML', disable_web_page_preview: false }
-    );
+    await sendCheckoutLink(ctx, user, plan);
   } catch (err: any) {
     console.error('Payment link error:', err.response?.data?.message || err.message);
     await ctx.reply('Sorry, we could not generate a payment link right now. Please try again in a moment.');
@@ -95,19 +112,17 @@ export async function handleSubscribe(ctx: any): Promise<void> {
 
 export async function handleSubscribePlan(ctx: any): Promise<void> {
   await ctx.answerCbQuery();
-  const plan = ctx.callbackQuery.data.split(':')[1]; // 'monthly' | 'yearly'
+  const plan = ctx.callbackQuery.data.split(':')[1]; // 'monthly' | 'term' | 'yearly'
   const user = await db.getUser(ctx.from.id);
   if (!user) { await ctx.reply('Something went wrong. Please try /start.'); return; }
+  if (!payments.getPlans()[plan]) {
+    await handleSubscribe(ctx);
+    return;
+  }
   if (await stopIfAlreadyPaid(ctx, user)) return;
 
   try {
-    const { link, txRef } = await payments.createPaymentLink(user, plan);
-    const planInfo = payments.getPlans()[plan];
-
-    await ctx.reply(
-      fmt.paymentLinkMessage(link, planInfo.label, txRef, currentPremiumEnd(user)),
-      { parse_mode: 'HTML', disable_web_page_preview: false }
-    );
+    await sendCheckoutLink(ctx, user, plan);
   } catch (err: any) {
     console.error('Payment link error:', err.response?.data?.message || err.message);
     await ctx.reply('Sorry, we could not generate a payment link right now. Please try again in a moment.');
@@ -539,9 +554,17 @@ export async function handleWeeklyReport(ctx: any): Promise<void> {
     return `  • ${fmt.escHtml(t.topic)} <i>(${subjectName})</i> — ${t.accuracy}%`;
   }).join('\n');
 
+  // Telegram caps callback_data at 64 UTF-8 bytes; trim topic prefix safely so
+  // getQuestionsByTopic (which matches with ILIKE %topic%) still finds it.
+  const drillCallbackData = (subject: string, topic: string) => {
+    const prefix = `drill:topic:${subject}:`;
+    let t = topic;
+    while (Buffer.byteLength(prefix + t, 'utf8') > 64 && t.length > 1) t = t.slice(0, -1);
+    return prefix + t;
+  };
   const weakButtons = weakTopics.map((t) => ([{
     text: `🎯 Drill ${t.topic}`,
-    callback_data: `drill:topic:${t.subject}:${t.topic}`,
+    callback_data: drillCallbackData(t.subject, t.topic),
   }]));
 
   const bestLine = bestSubject
@@ -549,7 +572,7 @@ export async function handleWeeklyReport(ctx: any): Promise<void> {
     : '';
 
   const percentileLine = percentileRank !== null
-    ? `\n🏅 You're in the top ${100 - percentileRank}% of students this week`
+    ? `\n🏅 You're in the top ${Math.max(1, 100 - percentileRank)}% of students this week`
     : '';
 
   const coverageLines = coverageStats

@@ -300,8 +300,19 @@ router.get('/stats', requireAuth, async (req: Request, res: Response) => {
     correct: Number(statsRaw.correct),
     accuracy: Number(statsRaw.accuracy),
     streak: user.streak,
-    subjectStats: subjectStatsRaw,
-    weakTopics: weakTopicsRaw,
+    subjectStats: subjectStatsRaw.map((s: any) => ({
+      subject: s.subject,
+      total: Number(s.attempts ?? s.total ?? 0),
+      attempts: Number(s.attempts ?? s.total ?? 0),
+      correct: Number(s.correct ?? 0),
+      accuracy: Number(s.accuracy ?? 0),
+    })),
+    weakTopics: weakTopicsRaw.map((w: any) => ({
+      topic: w.topic,
+      attempts: Number(w.attempts ?? 0),
+      correct: Number(w.correct ?? 0),
+      accuracy: Number(w.accuracy ?? 0),
+    })),
   });
 });
 
@@ -318,7 +329,12 @@ router.post('/quiz/start', requireAuth, async (req: Request, res: Response) => {
 
   const sessionId = uuidv4();
   const questionIds = questions.map((q) => q.id);
-  await redis.saveMiniappQuiz(sessionId, { userId: user.id, questionIds });
+  await redis.saveMiniappQuiz(sessionId, {
+    userId: user.id,
+    subject: String(subject),
+    startTime: Date.now(),
+    questionIds,
+  });
   await redis.markMiniappServed((req as any).telegramId, questionIds);
   await db.updateStreak((req as any).telegramId);
 
@@ -345,8 +361,25 @@ router.post('/quiz/complete', requireAuth, async (req: Request, res: Response) =
   const total = values.length;
   const accuracy = total > 0 ? Math.round((correct / total) * 100) : 0;
   const secs = Number(durationSecs);
+  const safeDurationSecs = Number.isFinite(secs) ? Math.max(0, Math.round(secs)) : 0;
+  const endTime = Date.now();
+  const startTime = quiz.startTime ?? endTime - safeDurationSecs * 1000;
 
-  res.json({ sessionId, correct, total, accuracy, durationSecs: Number.isFinite(secs) ? Math.max(0, Math.round(secs)) : 0 });
+  if (total > 0 && quiz.subject) {
+    await db
+      .saveQuizSession({
+        sessionId,
+        userId: user.id,
+        subject: quiz.subject,
+        totalQuestions: total,
+        correctCount: correct,
+        startTime,
+        endTime,
+      })
+      .catch((err) => console.error('[miniapp] saveQuizSession failed:', err.message));
+  }
+
+  res.json({ sessionId, correct, total, accuracy, durationSecs: safeDurationSecs });
 });
 
 // ── GET /api/miniapp/topics ────────────────────────────────────────────────────

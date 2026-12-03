@@ -8,7 +8,6 @@ import * as timerService from '../../services/timer';
 import * as achievements from './achievements';
 import { checkRankUp } from './achievements';
 import { User, QuizState } from '../../types';
-import { handleSRDone } from './spaced_repetition';
 
 const QUIZ_QUESTIONS = 50;
 const QUIZ_TIME_SECS = 60 * 60; // 60 minutes
@@ -256,10 +255,14 @@ export async function sendQuizQuestion(ctx: any, quizState: QuizState): Promise<
     ? `${process.env.APP_URL || ''}${q.image_url}`
     : q.image_url;
   let sentMsg;
+  let sentAsPhoto = false;
   try {
-    sentMsg = imageUrl
-      ? await ctx.replyWithPhoto(imageUrl, { caption: msgText, parse_mode: 'HTML', reply_markup: keyboard })
-      : await ctx.reply(msgText, { parse_mode: 'HTML', reply_markup: keyboard });
+    if (imageUrl) {
+      sentMsg = await ctx.replyWithPhoto(imageUrl, { caption: msgText, parse_mode: 'HTML', reply_markup: keyboard });
+      sentAsPhoto = true;
+    } else {
+      sentMsg = await ctx.reply(msgText, { parse_mode: 'HTML', reply_markup: keyboard });
+    }
   } catch (err) {
     // Dead image link or blocked user — fall back to text so the question still gets sent
     console.error(`[quiz] failed to send question ${q.id} to ${ctx.from.id}:`, (err as Error).message);
@@ -276,7 +279,7 @@ export async function sendQuizQuestion(ctx: any, quizState: QuizState): Promise<
     timerService.startDisplayTimer(
       telegramId,
       timerSecs,
-      { telegram: ctx.telegram, chatId: ctx.chat.id, messageId: sentMsg.message_id, imageUrl, baseText, timerLine, keyboard },
+      { telegram: ctx.telegram, chatId: ctx.chat.id, messageId: sentMsg.message_id, imageUrl: sentAsPhoto ? imageUrl : null, baseText, timerLine, keyboard },
       async () => {
         const state = await redis.getQuizState(telegramId);
         if (!state || state.questionDeadline !== deadline) return;

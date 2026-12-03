@@ -16,7 +16,10 @@ export async function getPricing(): Promise<PricingData> {
   const apiUrl = process.env.API_URL;
   if (!apiUrl) return DEFAULTS;
   try {
-    const res = await fetch(`${apiUrl}/api/pricing`, { next: { revalidate: 300 } });
+    const res = await fetch(`${apiUrl}/api/pricing`, {
+      next: { revalidate: 300 },
+      signal: AbortSignal.timeout(3000),
+    });
     if (!res.ok) return DEFAULTS;
     return await res.json();
   } catch {

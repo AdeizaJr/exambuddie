@@ -295,6 +295,81 @@ export default function startCrons(rawBot: any): void {
     }
   });
 
+  // ── Every 30 minutes — abandoned-checkout recovery ──────────────────────────
+  // Follows up once (max once per 7 days) when a student generated a Paystack checkout
+  // link 2-24h ago and never completed payment. Reminds them that Bank Transfer, OPay,
+  // USSD, and "Ask a Parent to Pay" on WhatsApp all work.
+  safeCron('*/30 * * * *', 'checkout-recovery', async () => {
+    const { rows } = await db.query(
+      `WITH abandoned AS (
+         SELECT DISTINCT ON (s.user_id) s.user_id, s.plan
+         FROM subscriptions s
+         JOIN users u ON u.id = s.user_id
+         WHERE s.status = 'pending'
+           AND s.created_at <= NOW() - INTERVAL '2 hours'
+           AND s.created_at >= NOW() - INTERVAL '24 hours'
+           AND u.notifications_enabled = TRUE
+           AND u.blocked_at IS NULL
+           AND (u.checkout_nudge_sent_at IS NULL OR u.checkout_nudge_sent_at < NOW() - INTERVAL '7 days')
+           AND NOT EXISTS (
+             SELECT 1 FROM subscriptions paid
+             WHERE paid.user_id = s.user_id
+               AND paid.status = 'active'
+               AND paid.expires_at > NOW()
+           )
+         ORDER BY s.user_id, s.created_at DESC
+       ),
+       claimed AS (
+         UPDATE users u SET checkout_nudge_sent_at = NOW()
+         FROM abandoned a
+         WHERE u.id = a.user_id
+         RETURNING u.telegram_id, u.first_name, a.plan
+       )
+       SELECT telegram_id, first_name, plan FROM claimed`
+    );
+
+    const PLAN_LABEL: Record<string, string> = {
+      monthly: 'Monthly',
+      term: 'Term (3 months)',
+      yearly: 'Yearly',
+    };
+    let sent = 0;
+    for (const user of rows) {
+      let claimed = false;
+      try {
+        if (!(await outreach.claimBudget(user.telegram_id))) continue;
+        claimed = true;
+        const planKey = PLAN_LABEL[user.plan] ? user.plan : 'monthly';
+        const planName = PLAN_LABEL[planKey];
+        await bot.telegram.sendMessage(
+          user.telegram_id,
+          `👋 <b>Hey ${fmt.escHtml(user.first_name)}, having trouble upgrading?</b>\n\n` +
+            `We noticed your <b>${planName}</b> checkout wasn't completed. Just a heads-up:\n\n` +
+            `• <b>Bank Transfer, OPay, USSD &amp; Card</b> all work on Paystack\n` +
+            `• Don't have a card? Pick your plan below and tap <b>Ask a Parent to Pay</b> to send the link on WhatsApp — your Premium activates automatically once paid.\n\n` +
+            `Tap below to get a fresh payment link 👇`,
+          {
+            parse_mode: 'HTML',
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: `💳 Retry ${planName} Plan`, callback_data: `subscribe:${planKey}` }],
+                [{ text: '💎 See All Plans', callback_data: 'menu:subscribe' }],
+                [{ text: '🛟 Need Help?', callback_data: 'support:other' }],
+              ],
+            },
+          }
+        );
+        sent++;
+      } catch (err) {
+        if (claimed) await outreach.refundBudget(user.telegram_id);
+        await outreach.noteSendFailure(user.telegram_id, err);
+      }
+    }
+    if (rows.length > 0) {
+      console.log(`[CRON] Checkout recovery sent to ${sent}/${rows.length} users`);
+    }
+  });
+
   // ── Sunday 22:55 UTC (23:55 WAT) — snapshot leaderboard before weekly reset ──
   safeCron('55 22 * * 0', 'leaderboard-snapshot', async () => {
     console.log('[CRON] Snapshotting weekly leaderboard...');
@@ -402,10 +477,10 @@ export default function startCrons(rawBot: any): void {
           }
           if (!fact) return;
 
-          const subjectLabel = fact.subject;
+          const subjectLabel = fmt.escHtml(fact.subject);
           const topicLabel = fact.topic ? ` · ${fmt.escHtml(fact.topic)}` : '';
 
-          const msg = `💡 <b>Did You Know?</b>\n\n${fact.fact_text}\n\n<i>📚 ${subjectLabel}${topicLabel}</i>`;
+          const msg = `💡 <b>Did You Know?</b>\n\n${fmt.escHtml(fact.fact_text)}\n\n<i>📚 ${subjectLabel}${topicLabel}</i>`;
           if (!(await outreach.claimBudget(user.telegram_id))) return;
           claimed = true;
           await bot.telegram.sendMessage(user.telegram_id, msg, { parse_mode: 'HTML' });
@@ -553,11 +628,18 @@ export default function startCrons(rawBot: any): void {
             : q.image_url;
 
           if (imageUrl) {
-            await bot.telegram.sendPhoto(user.telegram_id, imageUrl, {
-              caption: msgText,
-              parse_mode: 'HTML',
-              reply_markup: fmt.answerKeyboard(!!q.option_e),
-            });
+            try {
+              await bot.telegram.sendPhoto(user.telegram_id, imageUrl, {
+                caption: msgText,
+                parse_mode: 'HTML',
+                reply_markup: fmt.answerKeyboard(!!q.option_e),
+              });
+            } catch {
+              await bot.telegram.sendMessage(user.telegram_id, msgText, {
+                parse_mode: 'HTML',
+                reply_markup: fmt.answerKeyboard(!!q.option_e),
+              });
+            }
           } else {
             await bot.telegram.sendMessage(user.telegram_id, msgText, {
               parse_mode: 'HTML',
@@ -827,9 +909,18 @@ ${streakLine} → /practice`;
             : q.image_url;
 
           if (imageUrl) {
-            await bot.telegram.sendPhoto(user.telegram_id, imageUrl, {
-              caption: msgText, parse_mode: 'HTML', reply_markup: keyboard,
-            });
+            try {
+              await bot.telegram.sendPhoto(user.telegram_id, imageUrl, {
+                caption: msgText, parse_mode: 'HTML', reply_markup: keyboard,
+              });
+            } catch (photoErr: any) {
+              // If the user blocked the bot, rethrow so noteSendFailure records it;
+              // otherwise (bad image URL / caption > 1024 chars) fall back to text.
+              if (outreach.isBlockedError(photoErr)) throw photoErr;
+              await bot.telegram.sendMessage(user.telegram_id, msgText, {
+                parse_mode: 'HTML', reply_markup: keyboard,
+              });
+            }
           } else {
             await bot.telegram.sendMessage(user.telegram_id, msgText, {
               parse_mode: 'HTML', reply_markup: keyboard,
@@ -897,13 +988,11 @@ ${streakLine} → /practice`;
   // Only fires for official dates in EXAM_SEASON; silent while the timetable is unpublished.
   safeCron('5 6 * * *', 'exam-timetable-reminders', async () => {
     const { EXAM_SEASON, examTable } = await import('../bot/handlers/timetable');
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const botUsername = process.env.BOT_USERNAME || 'ExamBuddieBot';
+    const todayMs = Date.parse(`${watToday()}T00:00:00Z`);
 
     function daysUntil(iso: string): number {
-      const d = new Date(iso);
-      d.setHours(0, 0, 0, 0);
-      return Math.round((d.getTime() - today.getTime()) / 86400000);
+      return Math.round((Date.parse(`${iso}T00:00:00Z`) - todayMs) / 86400000);
     }
 
     const MILESTONES = [1, 3, 7];
@@ -939,7 +1028,7 @@ ${streakLine} → /practice`;
 
         if (reminders.length === 0) continue;
 
-        const msg = `⏰ <b>Exam Alert, ${fmt.escHtml(user.first_name)}!</b>\n\n${reminders.join('\n')}\n\n📚 <a href="t.me/exambuddiebot?start=practice">Practise now</a>`;
+        const msg = `⏰ <b>Exam Alert, ${fmt.escHtml(user.first_name)}!</b>\n\n${reminders.join('\n')}\n\n📚 <a href="https://t.me/${botUsername}?start=practice">Practise now</a>`;
         await bot.telegram.sendMessage(user.telegram_id, msg, { parse_mode: 'HTML' });
         sent++;
       } catch (err) {
@@ -1001,9 +1090,15 @@ Back on track? /practice` };
     return `  • ${fmt.escHtml(t.topic)} <i>(${subjectName})</i> — ${t.accuracy}%`;
   }).join('\n');
 
+  const drillCallbackData = (subject: string, topic: string) => {
+    const prefix = `drill:topic:${subject}:`;
+    let t = topic;
+    while (Buffer.byteLength(prefix + t, 'utf8') > 64 && t.length > 1) t = t.slice(0, -1);
+    return prefix + t;
+  };
   const weakButtons = weakTopics.map((t) => ([{
     text: `🎯 Drill ${t.topic}`,
-    callback_data: `drill:topic:${t.subject}:${t.topic}`,
+    callback_data: drillCallbackData(t.subject, t.topic),
   }]));
 
   const bestLine = bestSubject
@@ -1011,7 +1106,7 @@ Back on track? /practice` };
     : '';
 
   const percentileLine = percentileRank !== null
-    ? `\n🏅 You're in the top ${100 - percentileRank}% of students this week`
+    ? `\n🏅 You're in the top ${Math.max(1, 100 - percentileRank)}% of students this week`
     : '';
 
   const coverageLines = coverageStats

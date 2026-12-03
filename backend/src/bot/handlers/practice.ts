@@ -49,10 +49,14 @@ async function sendQuestion(ctx: any, question: Question, session: { qNum: numbe
     ? `${process.env.APP_URL || ''}${question.image_url}`
     : question.image_url;
   let sentMsg;
+  let sentAsPhoto = false;
   try {
-    sentMsg = imageUrl
-      ? await ctx.replyWithPhoto(imageUrl, { caption: msgText, parse_mode: 'HTML', reply_markup: keyboard })
-      : await ctx.reply(msgText, { parse_mode: 'HTML', reply_markup: keyboard });
+    if (imageUrl) {
+      sentMsg = await ctx.replyWithPhoto(imageUrl, { caption: msgText, parse_mode: 'HTML', reply_markup: keyboard });
+      sentAsPhoto = true;
+    } else {
+      sentMsg = await ctx.reply(msgText, { parse_mode: 'HTML', reply_markup: keyboard });
+    }
   } catch (err) {
     // Dead image link or blocked user — fall back to text so the question still gets sent
     console.error(`[practice] failed to send question ${question.id} to ${ctx.from.id}:`, (err as Error).message);
@@ -68,7 +72,7 @@ async function sendQuestion(ctx: any, question: Question, session: { qNum: numbe
     timerService.startDisplayTimer(
       telegramId,
       timerSecs,
-      { telegram: ctx.telegram, chatId: ctx.chat.id, messageId: sentMsg.message_id, imageUrl, baseText, timerLine, keyboard },
+      { telegram: ctx.telegram, chatId: ctx.chat.id, messageId: sentMsg.message_id, imageUrl: sentAsPhoto ? imageUrl : null, baseText, timerLine, keyboard },
       async () => {
         const sess = await redis.getSession(telegramId);
         if (!sess?.questionDeadline || sess.questionDeadline !== deadline) return;
@@ -420,7 +424,10 @@ export async function handleAnswer(ctx: any): Promise<void> {
   const q = session.currentQuestion;
 
   // Timer already fired automatically — ignore late tap
-  if (session.awaitingNext && !session.questionDeadline) return;
+  if (session.awaitingNext && !session.questionDeadline) {
+    await ctx.answerCbQuery().catch(() => {});
+    return;
+  }
 
   // Two taps (e.g. A then B) landing close enough that both read the session above
   // before either write below completes — without this, both would score, log an
@@ -525,26 +532,6 @@ export async function handleAnswer(ctx: any): Promise<void> {
   if (streakResult?.isFirstToday) {
     const weekActivity = await db.getWeeklyActivity(user.id);
     await ctx.reply(fmt.formatStreakCard(streakResult.streak, weekActivity), { parse_mode: 'HTML' });
-  }
-
-  // One-time phone nudge for users who haven't shared their number
-  if (!user.phone_number && !(await redis.hasSeenPhoneNudge(ctx.from.id))) {
-    await redis.markPhoneNudgeSent(ctx.from.id);
-    await redis.setPhonePending(ctx.from.id);
-    await ctx.reply(
-      '📱 <b>Quick one!</b> Share your phone number so we can reach you about your subscription.\n\n<i>Optional — tap Skip if you prefer not to.</i>',
-      {
-        parse_mode: 'HTML',
-        reply_markup: {
-          keyboard: [
-            [{ text: '📱 Share Phone Number', request_contact: true }],
-            [{ text: 'Skip for now →' }],
-          ],
-          resize_keyboard: true,
-          one_time_keyboard: true,
-        },
-      }
-    );
   }
 }
 

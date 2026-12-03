@@ -18,8 +18,19 @@ export default function Stats() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    setLoading(true);
-    api.getStats(filter || undefined).then(setStats).catch(() => {}).finally(() => setLoading(false));
+    let cancelled = false;
+    api
+      .getStats(filter || undefined)
+      .then((data) => {
+        if (!cancelled) setStats(data);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [filter]);
 
   if (loading) return <LoadingScreen />;
@@ -35,7 +46,13 @@ export default function Stats() {
       <div className="flex gap-2 mb-6 overflow-x-auto pb-1">
         {FILTERS.map(f => (
           <button key={f.value}
-            onClick={() => { haptic('selection'); setFilter(f.value); }}
+            onClick={() => {
+              haptic('selection');
+              if (f.value !== filter) {
+                setLoading(true);
+                setFilter(f.value);
+              }
+            }}
             aria-pressed={filter === f.value}
             className={`px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap transition-colors ${
               filter === f.value
@@ -75,10 +92,10 @@ export default function Stats() {
             By Subject
           </h3>
           <div className="flex flex-col gap-2">
-            {stats.subjectStats
-              .sort((a, b) => b.total - a.total)
+            {[...stats.subjectStats]
+              .sort((a, b) => Number(b.total) - Number(a.total))
               .map(s => (
-                <SubjectRow key={s.subject} subject={s.subject} accuracy={s.accuracy} total={s.total} />
+                <SubjectRow key={s.subject} subject={s.subject} accuracy={Number(s.accuracy)} total={Number(s.total)} />
               ))}
           </div>
         </div>

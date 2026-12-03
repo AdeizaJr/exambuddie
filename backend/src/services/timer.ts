@@ -14,11 +14,18 @@ function setQuestionTimer(
   clearQuestionTimer(telegramId);
 
   const startTime = Date.now();
+  let lastNotified = timerSecs;
 
+  // Throttle Telegram message edits (every 5s above 10s, every 2s in the final 10s)
+  // to stay well under Telegram's per-chat (~20/min) and global (~30/s) edit rate limits.
   const interval = setInterval(() => {
     const elapsed = Math.round((Date.now() - startTime) / 1000);
     const secsLeft = Math.max(0, timerSecs - elapsed);
-    onTick(secsLeft);
+    const step = secsLeft <= 10 ? 2 : 5;
+    if (secsLeft > 0 && lastNotified - secsLeft >= step) {
+      lastNotified = secsLeft;
+      onTick(secsLeft);
+    }
   }, 1000);
 
   const timeout = setTimeout(() => {

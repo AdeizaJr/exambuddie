@@ -1400,7 +1400,7 @@ Unlock everything you need to ace your exams:
 • Term (3 months): ₦${p.term_ngn.toLocaleString()} <b>(save ₦${termSavings.toLocaleString()})</b>
 • Yearly: ₦${p.yearly_ngn.toLocaleString()} <b>(save ₦${yearlySavings.toLocaleString()})</b>
 
-<i>If your card supports it, Premium auto-renews each cycle so you're never interrupted — cancel anytime with /billing.</i>${keepYourDaysNote(currentEnd)}
+<i>Pay with Bank Transfer, OPay, USSD, or Card — or forward the payment link to a parent/sponsor. If your card supports it, Premium auto-renews each cycle (cancel anytime with /billing).</i>${keepYourDaysNote(currentEnd)}
 
 Choose your plan:`;
 }
@@ -1417,6 +1417,46 @@ export function subscribeKeyboard() {
   };
 }
 
+export function parentPayShareText(opts: {
+  examType?: string | null;
+  planLabel: string;
+  link: string;
+  totalAttempts?: number;
+  accuracy?: number;
+}): string {
+  const exam = opts.examType && !['ALL', 'BOTH'].includes(opts.examType) ? `${opts.examType} ` : 'WAEC/JAMB ';
+  const progress =
+    opts.totalAttempts && opts.totalAttempts >= 5
+      ? ` I've already practised ${opts.totalAttempts.toLocaleString()} past questions (${Math.round(opts.accuracy || 0)}% accuracy).`
+      : '';
+  return (
+    `Hi! I'm using ExamBuddie to prepare for my ${exam}exams.${progress}\n\n` +
+    `Could you please help me pay for ExamBuddie Premium (${opts.planLabel})? ` +
+    `It unlocks unlimited past questions, timed CBT mock exams, and weak-topic drills.\n\n` +
+    `Secure Paystack link (Bank Transfer, OPay, USSD, or Card all work):\n${opts.link}\n\n` +
+    `My account activates automatically once paid. Thank you! 🙏`
+  );
+}
+
+export function paymentLinkKeyboard(opts: {
+  link: string;
+  planLabel: string;
+  examType?: string | null;
+  totalAttempts?: number;
+  accuracy?: number;
+}) {
+  const shareText = parentPayShareText(opts);
+  const waUrl = `https://wa.me/?text=${encodeURIComponent(shareText)}`;
+  const tgUrl = `https://t.me/share/url?url=${encodeURIComponent(opts.link)}&text=${encodeURIComponent(shareText.replace(opts.link, '').trim())}`;
+  return {
+    inline_keyboard: [
+      [{ text: '💳 Pay Now (Transfer / USSD / Card)', url: opts.link }],
+      [{ text: '👨‍👩‍👧 Ask a Parent to Pay (WhatsApp)', url: waUrl }],
+      [{ text: '📤 Forward Payment Link (Telegram)', url: tgUrl }],
+    ],
+  };
+}
+
 export function paymentLinkMessage(link: string, planLabel: string, txRef: string, currentEnd?: Date | string | null): string {
   return `🔗 <b>Your Secure Payment Link</b>
 
@@ -1424,7 +1464,7 @@ Plan: ${planLabel}
 
 👉 <a href="${link}">Click here to pay securely</a>
 
-<i>Payment powered by Paystack. Your access will be activated instantly after payment.</i>${keepYourDaysNote(currentEnd)}
+<i>Bank Transfer, OPay, USSD, and Card all work via Paystack. Don't have a card? Tap <b>Ask a Parent to Pay</b> below to send this link on WhatsApp — your access activates automatically once they pay.</i>${keepYourDaysNote(currentEnd)}
 
 Reference: <code>${txRef}</code>
 

@@ -1,28 +1,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import Spinner from "../components/Spinner";
-
-const BASE = (import.meta.env.VITE_API_URL ?? "") + "/api/admin";
-function getToken() { return localStorage.getItem("admin_token") || ""; }
-
-interface QOTDQuestion {
-  id: number;
-  exam_type: string;
-  subject: string;
-  year: number;
-  question_preview: string;
-  correct_option: string;
-}
-
-interface QOTDData {
-  date: string;
-  sample: QOTDQuestion[];
-}
-
-async function fetchQOTD(): Promise<QOTDData> {
-  const r = await fetch(`${BASE}/qotd`, { headers: { Authorization: `Bearer ${getToken()}` } });
-  if (!r.ok) throw new Error("Failed to load QOTD");
-  return r.json();
-}
+import { getQOTD, type QOTDData } from "../api";
 
 export default function QOTDPage() {
   const [data, setData] = useState<QOTDData | null>(null);
@@ -32,7 +10,7 @@ export default function QOTDPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const d = await fetchQOTD();
+      const d = await getQOTD();
       setData(d);
       setError(null);
     } catch (e: unknown) {
@@ -58,7 +36,7 @@ export default function QOTDPage() {
         <div>
           <h1 className="font-display text-xl font-bold text-white">Question of the Day</h1>
           <p className="mt-0.5 text-sm text-muted">
-            QOTD is auto-selected daily by the cron at 6:00 AM UTC. Today: <span className="text-white font-mono">{data?.date}</span>
+            QOTD runs daily at 5:00 PM WAT (4:00 PM UTC). Today: <span className="text-white font-mono">{data?.date}</span>
           </p>
         </div>
         <button onClick={load} className="rounded-lg border border-border bg-surface px-3 py-2 text-xs font-medium text-muted hover:text-white">
@@ -69,7 +47,7 @@ export default function QOTDPage() {
       <div className="rounded-xl border border-border bg-surface p-5">
         <p className="text-xs font-semibold uppercase tracking-wider text-muted mb-1">How it works</p>
         <p className="text-sm text-white">
-          Every day at 6:05 AM UTC, the bot picks one random active question per exam type (WAEC/JAMB/NECO) that has an explanation and has been attempted at least 5 times. It broadcasts to all users with notifications enabled. Users who already answered today's QOTD are skipped.
+          Every day at 5:00 PM WAT (4:00 PM UTC), the bot sends each eligible student a personalized weak-topic question (or a shared random active question per exam type with an explanation). Users sitting an exam that day or who already answered today's QOTD are skipped.
         </p>
       </div>
 

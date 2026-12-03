@@ -491,6 +491,24 @@ export async function getPricingHistory(): Promise<PricingHistoryEntry[]> {
   return req<PricingHistoryEntry[]>("GET", "/pricing/history");
 }
 
+export interface QOTDQuestion {
+  id: number;
+  exam_type: string;
+  subject: string;
+  year: number;
+  question_preview: string;
+  correct_option: string;
+}
+
+export interface QOTDData {
+  date: string;
+  sample: QOTDQuestion[];
+}
+
+export async function getQOTD(): Promise<QOTDData> {
+  return req<QOTDData>("GET", "/qotd");
+}
+
 export async function getAuditLogs(limit = 100, offset = 0): Promise<AuditLogEntry[]> {
   return req<AuditLogEntry[]>("GET", "/audit-logs", undefined, { limit, offset });
 }

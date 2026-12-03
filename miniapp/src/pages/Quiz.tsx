@@ -35,8 +35,10 @@ export default function Quiz() {
   const [overallLeft, setOverallLeft] = useState(QUIZ_SECS);
   const [revealed, setRevealed] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [startTime, setStartTime] = useState(0);
+  const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const startTimeRef = useRef(0);
+  const finishedRef = useRef(false);
   const overallRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
@@ -76,8 +78,9 @@ export default function Quiz() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [questions, qIndex, sessionId]);
 
-  async function startQuiz(subj: string, et: string, ts: number) {
+  async function startQuiz(subj: string, et: string) {
     setLoading(true);
+    setError('');
     try {
       const { questions: qs, sessionId: sid } = await api.startQuiz({ subject: subj, examType: et });
       setQuestions(qs);
@@ -86,36 +89,37 @@ export default function Quiz() {
       setAnswers([]);
       setSelected('');
       setRevealed(false);
-      setStartTime(Date.now());
+      startTimeRef.current = Date.now();
+      finishedRef.current = false;
       setOverallLeft(QUIZ_SECS);
       setStage('active');
 
       // Overall countdown
+      if (overallRef.current) clearInterval(overallRef.current);
       overallRef.current = setInterval(() => {
         setOverallLeft(prev => {
           if (prev <= 1) {
             if (overallRef.current) clearInterval(overallRef.current);
-            finishQuiz(qs, sid, Date.now());
+            finishQuiz(sid, Date.now());
             return 0;
           }
           return prev - 1;
         });
       }, 1000);
-
+    } catch (e) {
+      haptic('error');
+      setError(e instanceof Error ? e.message : 'Could not start quiz. Please try another subject.');
     } finally {
       setLoading(false);
     }
   }
 
-  async function finishQuiz(qs: Question[], sid: string, endTime: number) {
+  function finishQuiz(sid: string, endTime: number) {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
     if (overallRef.current) { clearInterval(overallRef.current); overallRef.current = null; }
-    setAnswers(prev => {
-      api.completeQuiz({
-        sessionId: sid,
-        durationSecs: Math.round((endTime - startTime) / 1000),
-      }).catch(() => {});
-      return prev;
-    });
+    const durationSecs = startTimeRef.current > 0 ? Math.max(0, Math.round((endTime - startTimeRef.current) / 1000)) : 0;
+    api.completeQuiz({ sessionId: sid, durationSecs }).catch(() => {});
     setStage('results');
   }
 
@@ -133,7 +137,7 @@ export default function Quiz() {
     haptic('light');
     const nextIdx = qIndex + 1;
     if (nextIdx >= questions.length) {
-      finishQuiz(questions, sessionId, Date.now());
+      finishQuiz(sessionId, Date.now());
       return;
     }
     setQIndex(nextIdx);
@@ -205,9 +209,14 @@ export default function Quiz() {
       <div className="page px-4 pt-6">
         <h1 className="text-lg font-bold mb-1">⏱️ Per-Question Timer</h1>
         <p className="text-sm text-[var(--tg-hint)] mb-5">Set a time limit per question</p>
+        {error && (
+          <p role="alert" className="mb-4 rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700">
+            {error}
+          </p>
+        )}
         <div className="grid grid-cols-2 gap-3">
           {TIMER_OPTIONS.map(opt => (
-            <button key={opt.secs} onClick={() => { haptic('light'); setTimerSecs(opt.secs); startQuiz(subject, examType, opt.secs); }}
+            <button key={opt.secs} onClick={() => { haptic('light'); setTimerSecs(opt.secs); startQuiz(subject, examType); }}
               className="p-5 bg-white/70 rounded-2xl border border-gray-100 shadow-sm text-center">
               <p className="text-2xl font-bold text-[var(--tg-button)]">{opt.label}</p>
               {opt.secs > 0 && <p className="text-xs text-[var(--tg-hint)] mt-1">per question</p>}
@@ -295,7 +304,7 @@ export default function Quiz() {
               Next Question →
             </button>
           ) : (
-            <button onClick={() => finishQuiz(questions, sessionId, Date.now())}
+            <button onClick={() => finishQuiz(sessionId, Date.now())}
               className="w-full py-3 rounded-2xl font-bold text-[var(--tg-button-text)]"
               style={{ background: 'var(--tg-button)' }}>
               See Results 🏆
