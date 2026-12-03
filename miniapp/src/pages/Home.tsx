@@ -58,6 +58,28 @@ export default function Home() {
 
       {/* Content */}
       <div className="px-4 pt-5">
+        {/* Featured JAMB CBT Simulator */}
+        <button
+          onClick={() => nav('/jamb')}
+          className="w-full relative overflow-hidden rounded-2xl p-4 mb-5 text-left text-white shadow-md active:scale-[0.98] transition-transform"
+          style={{ background: 'linear-gradient(135deg, #059669 0%, #0d9488 55%, #2563eb 100%)' }}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <span className="inline-block text-[10px] font-extrabold uppercase tracking-wider bg-white/20 px-2 py-0.5 rounded-full mb-1.5">
+                {user?.plan === 'premium' ? '✨ New · CBT Hall' : '💎 Premium · CBT Hall'}
+              </span>
+              <p className="text-base font-extrabold leading-tight">🎓 JAMB UTME CBT Simulator</p>
+              <p className="text-xs text-emerald-50 mt-1 leading-snug">
+                4 subjects · 180Q / 2h · Built-in calculator · Score /400
+              </p>
+            </div>
+            <span className="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center text-lg flex-shrink-0 mt-1">
+              →
+            </span>
+          </div>
+        </button>
+
         <p className="text-xs font-semibold text-[var(--tg-hint)] uppercase tracking-wider mb-3">
           Quick Start
         </p>

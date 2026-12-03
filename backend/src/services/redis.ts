@@ -370,6 +370,42 @@ export const getMiniappQuizResults = async (sessionId: string): Promise<Record<s
   return out;
 };
 
+// JAMB CBT Simulator sessions: holds the 4-subject question IDs and timing server-side
+// so answers can be changed freely during the exam and graded all at once on submit.
+const MINIAPP_JAMB_TTL = 4 * 60 * 60; // 4 hours (> 2h full exam)
+
+export interface MiniappJambSession {
+  userId: number;
+  telegramId: number;
+  mode: 'full' | 'mini';
+  subjects: string[];
+  questionIdsBySubject: Record<string, number[]>;
+  questionIds: number[];
+  startTime: number;
+  timeLimitSecs: number;
+}
+
+const miniappJambKey = (sessionId: string) => `miniapp:jamb:${sessionId}`;
+const miniappJambSubmittedKey = (sessionId: string) => `miniapp:jamb:${sessionId}:submitted`;
+
+export const saveMiniappJamb = async (sessionId: string, data: MiniappJambSession): Promise<void> => {
+  await setJson(miniappJambKey(sessionId), data, MINIAPP_JAMB_TTL);
+};
+
+export const getMiniappJamb = async (sessionId: string): Promise<MiniappJambSession | null> => {
+  return getJson<MiniappJambSession>(miniappJambKey(sessionId));
+};
+
+// Atomic one-time submission guard — prevents double-submitting the same JAMB mock
+// (even under concurrent retries) without letting another user mutate the session key.
+export const claimMiniappJambSubmission = async (sessionId: string): Promise<boolean> => {
+  const result = await client.set(miniappJambSubmittedKey(sessionId), '1', {
+    NX: true,
+    EX: MINIAPP_JAMB_TTL,
+  });
+  return result === 'OK';
+};
+
 const QUIZ_RESULT_TTL = 60 * 60; // 1 hour
 
 export interface QuizResultSummary {

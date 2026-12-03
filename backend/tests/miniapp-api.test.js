@@ -35,6 +35,7 @@ const wipe = async () => {
     if (id[t]) {
       await db.query('DELETE FROM attempts WHERE user_id=$1', [id[t]]);
       await db.query('DELETE FROM bookmarks WHERE user_id=$1', [id[t]]);
+      await db.query('DELETE FROM sessions WHERE user_id=$1', [id[t]]);
       await db.query(
         `UPDATE users SET daily_count=0,daily_reset_at=CURRENT_DATE,exam_type='WAEC',subjects=ARRAY['english','physics'] WHERE id=$1`,
         [id[t]]
@@ -276,6 +277,88 @@ req(B + '/dist/src/api/server.js')
         c !== null && r.b.myRank === c,
         `mini app ${r.b.myRank}, bot ${c}`
       );
+      console.log('-- JAMB CBT simulator');
+      await wipe();
+      r = await call(F, 'GET', '/jamb/subjects');
+      const jambSubjs = r.b?.subjects || [];
+      ok(
+        'lists available JAMB subjects with English first',
+        r.s === 200 && jambSubjs.length >= 4 && jambSubjs[0].subject === 'english',
+        `status ${r.s}, count ${jambSubjs.length}`
+      );
+      const fourJamb = jambSubjs.slice(0, 4).map((x) => x.subject);
+      r = await call(F, 'POST', '/jamb/start', { subjects: fourJamb, mode: 'mini' });
+      ok('free student refused JAMB CBT start', r.s === 403, `got ${r.s}`);
+      r = await call(P, 'POST', '/jamb/start', { subjects: fourJamb.slice(0, 3), mode: 'mini' });
+      ok('rejects fewer than 4 subjects', r.s === 400, `got ${r.s}`);
+      r = await call(P, 'POST', '/jamb/start', { subjects: fourJamb, mode: 'bogus' });
+      ok('rejects unknown mode', r.s === 400, `got ${r.s}`);
+      r = await call(P, 'POST', '/jamb/start', { subjects: fourJamb, mode: 'mini' });
+      const jambStart = r.b;
+      const allJambQs = (jambStart?.sections || []).flatMap((sec) => sec.questions);
+      ok(
+        'Premium starts 4-subject JAMB mock with zero answer leakage',
+        r.s === 200 &&
+          jambStart.sections?.length === 4 &&
+          jambStart.sections[0].subject === 'english' &&
+          allJambQs.length > 0 &&
+          allJambQs.every((q) => !('correct_option' in q) && !('explanation' in q)),
+        `status ${r.s}, sections ${jambStart?.sections?.length}, qs ${allJambQs.length}`
+      );
+      // Load real correct answers from DB to verify server-side grading math
+      const keyRows = (
+        await db.query('SELECT id, correct_option FROM questions WHERE id = ANY($1::int[])', [
+          allJambQs.map((q) => q.id),
+        ])
+      ).rows;
+      const keyMap = new Map(keyRows.map((row) => [row.id, row.correct_option]));
+      // Answer English 100% right, leave other 3 subjects blank -> expected ~100/400
+      const submittedAnswers = {};
+      for (const q of jambStart.sections[0].questions) {
+        submittedAnswers[String(q.id)] = keyMap.get(q.id);
+      }
+      r = await call(F, 'POST', '/jamb/submit', {
+        sessionId: jambStart.sessionId,
+        answers: submittedAnswers,
+        durationSecs: 120,
+      });
+      ok('free user cannot submit someone else’s JAMB mock', r.s === 403, `got ${r.s}`);
+      r = await call(P, 'POST', '/jamb/submit', {
+        sessionId: jambStart.sessionId,
+        answers: submittedAnswers,
+        durationSecs: 120,
+      });
+      const sub = r.b;
+      ok(
+        'grades server-side and returns /400 score + review',
+        r.s === 200 &&
+          sub.jambScore === 100 &&
+          sub.maxScore === 400 &&
+          sub.subjects?.length === 4 &&
+          sub.subjects[0].jambScore === 100 &&
+          sub.subjects[1].jambScore === 0 &&
+          Object.keys(sub.review || {}).length === allJambQs.length,
+        `status ${r.s}, score ${sub?.jambScore}/${sub?.maxScore}`
+      );
+      const sessSaved = (
+        await db.query('SELECT subject, total_questions, correct_count FROM sessions WHERE id=$1', [
+          jambStart.sessionId,
+        ])
+      ).rows[0];
+      ok(
+        'persists JAMB mock session and attempts to Postgres',
+        sessSaved &&
+          sessSaved.subject === '__jamb_mock__' &&
+          sessSaved.total_questions === allJambQs.length &&
+          sessSaved.correct_count === jambStart.sections[0].questions.length,
+        JSON.stringify(sessSaved)
+      );
+      r = await call(P, 'POST', '/jamb/submit', {
+        sessionId: jambStart.sessionId,
+        answers: submittedAnswers,
+        durationSecs: 120,
+      });
+      ok('blocks duplicate submission of same JAMB mock', r.s === 409, `got ${r.s}`);
     } catch (e) {
       bad++;
       console.log('ERROR', e.stack);
