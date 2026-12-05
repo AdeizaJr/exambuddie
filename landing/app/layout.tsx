@@ -1,10 +1,28 @@
 import type { Metadata } from "next";
-import { Geist } from "next/font/google";
+import { Geist, Plus_Jakarta_Sans, Geist_Mono, Instrument_Serif } from "next/font/google";
 import "./globals.css";
 import { faqs } from "./data/faqs";
 import TrackPageView from "./components/TrackPageView";
 
 const geist = Geist({ subsets: ["latin"], variable: "--font-geist" });
+
+const jakarta = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  variable: "--font-jakarta",
+  weight: ["500", "600", "700", "800"],
+});
+
+const geistMono = Geist_Mono({
+  subsets: ["latin"],
+  variable: "--font-mono",
+});
+
+const instrumentSerif = Instrument_Serif({
+  subsets: ["latin"],
+  variable: "--font-serif",
+  weight: "400",
+  style: ["normal", "italic"],
+});
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://exambuddie.app"),
@@ -119,7 +137,11 @@ const themeInitScript = `(function(){try{var t=localStorage.getItem('theme');var
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en-NG" className={`${geist.variable} scroll-smooth`} suppressHydrationWarning>
+    <html
+      lang="en-NG"
+      className={`${geist.variable} ${jakarta.variable} ${geistMono.variable} ${instrumentSerif.variable} scroll-smooth`}
+      suppressHydrationWarning
+    >
       <head>
         <meta name="theme-color" content="#1D4ED8" />
         <link rel="dns-prefetch" href="https://t.me" />
