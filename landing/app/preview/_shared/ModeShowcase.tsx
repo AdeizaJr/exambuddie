@@ -108,11 +108,13 @@ export function ModeShowcase({ variant }: { variant: PreviewVariant }) {
             ? "bg-[#1B3A6B] text-[#FAF7F2] border-[#1B3A6B]"
             : isDark
               ? "bg-blue-600 text-white border-blue-500 shadow-lg shadow-blue-600/30"
-              : "bg-slate-900 text-white border-slate-900 shadow-sm";
+              : isHybrid
+                ? "bg-slate-900 text-white border-slate-900 shadow-sm dark:bg-blue-600 dark:border-blue-500 dark:shadow-blue-600/25"
+                : "bg-slate-900 text-white border-slate-900 shadow-sm";
           const idleCls = isEditorial
             ? "bg-[#F4EFE6] text-[#4B5563] border-[#DDD5C7] hover:border-[#1B3A6B] hover:text-[#141923]"
             : isHybrid
-              ? "bg-white text-slate-600 border-[#E5E0D8] hover:border-blue-400 hover:text-slate-900"
+              ? "bg-white text-slate-600 border-[#E5E0D8] hover:border-blue-400 hover:text-slate-900 dark:bg-slate-900 dark:text-slate-300 dark:border-white/10 dark:hover:border-blue-400 dark:hover:text-white"
               : isDark
                 ? "bg-white/[0.04] text-slate-400 border-white/10 hover:bg-white/[0.08] hover:text-white"
                 : "bg-white text-slate-600 border-slate-200 hover:border-slate-300 hover:text-slate-900";
@@ -146,7 +148,9 @@ export function ModeShowcase({ variant }: { variant: PreviewVariant }) {
             ? "border border-[#DDD5C7] bg-[#F4EFE6]"
             : isDark
               ? "border border-white/10 bg-gradient-to-br from-slate-900/90 via-[#0D1322] to-slate-950"
-              : "bg-slate-950 text-white shadow-2xl shadow-slate-900/15"
+              : isHybrid
+                ? "bg-slate-950 text-white shadow-2xl shadow-slate-900/15 dark:border dark:border-white/10 dark:bg-slate-900/90 dark:shadow-black/40"
+                : "bg-slate-950 text-white shadow-2xl shadow-slate-900/15"
         }`}
       >
         {/* Left: Copy */}

@@ -56,7 +56,7 @@ export function PlayableBotDemo({ variant }: { variant: PreviewVariant }) {
           const idleCls = isEditorial
             ? "border-[#DDD5C7] bg-[#F4EFE6] text-[#4B5563] hover:border-[#B07D2B] hover:text-[#141923]"
             : isHybrid
-              ? "border-[#E5E0D8] bg-white text-slate-600 hover:border-blue-400 hover:text-blue-700"
+              ? "border-[#E5E0D8] bg-white text-slate-600 hover:border-blue-400 hover:text-blue-700 dark:border-white/10 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-blue-400 dark:hover:text-white"
               : isDark
                 ? "border-white/10 bg-white/[0.04] text-slate-400 hover:border-white/25 hover:text-white"
                 : "border-slate-200 bg-white text-slate-600 hover:border-blue-300 hover:text-blue-700";
@@ -80,7 +80,9 @@ export function PlayableBotDemo({ variant }: { variant: PreviewVariant }) {
             ? "bg-gradient-to-b from-[#CFC6B8] to-[#B7AC9B] shadow-2xl shadow-[#1B3A6B]/12"
             : isDark
               ? "bg-gradient-to-b from-blue-400/40 via-indigo-500/20 to-white/10 shadow-[0_24px_80px_-12px_rgba(37,99,235,0.45)]"
-              : "bg-gradient-to-b from-slate-700 via-slate-800 to-slate-950 shadow-2xl shadow-slate-900/30"
+              : isHybrid
+                ? "bg-gradient-to-b from-slate-700 via-slate-800 to-slate-950 shadow-2xl shadow-slate-900/30 dark:from-blue-400/35 dark:via-slate-700/60 dark:to-white/10 dark:shadow-blue-950/50"
+                : "bg-gradient-to-b from-slate-700 via-slate-800 to-slate-950 shadow-2xl shadow-slate-900/30"
         }`}
       >
         <div className="overflow-hidden rounded-[1.82rem] bg-[#0E1621] text-white">
