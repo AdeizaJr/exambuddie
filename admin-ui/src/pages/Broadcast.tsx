@@ -4,6 +4,7 @@ import type { BroadcastTarget, UserSearchResult } from "../api";
 import type { Stats, AdminMessage } from "../types";
 import Spinner from "../components/Spinner";
 import Modal from "../components/Modal";
+import { useToast } from "../components/ToastContext";
 
 interface TargetOption {
   value: BroadcastTarget;
@@ -29,6 +30,7 @@ function estimateReach(target: BroadcastTarget, stats: Stats | null): number | n
 }
 
 function DirectMessage({ onSent }: { onSent: () => void }) {
+  const { toast } = useToast();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<UserSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
@@ -86,7 +88,7 @@ function DirectMessage({ onSent }: { onSent: () => void }) {
       setQuery("");
       setResults([]);
     } catch (e: unknown) {
-      alert(e instanceof Error ? e.message : "Failed to send");
+      toast(e instanceof Error ? e.message : "Failed to send", "error");
     } finally {
       setSending(false);
     }
@@ -362,6 +364,7 @@ function MessageHistory({ refreshKey }: { refreshKey: number }) {
 }
 
 export default function Broadcast() {
+  const { toast } = useToast();
   const [target, setTarget] = useState<BroadcastTarget>("all");
   const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
@@ -396,7 +399,7 @@ export default function Broadcast() {
       setMessage("");
       setHistoryKey((k) => k + 1);
     } catch (e: unknown) {
-      alert(e instanceof Error ? e.message : "Broadcast failed");
+      toast(e instanceof Error ? e.message : "Broadcast failed", "error");
     } finally {
       setSending(false);
     }

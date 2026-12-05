@@ -1,11 +1,14 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { useSearchParams } from "react-router";
+import { Upload, RefreshCw } from "lucide-react";
 import { getQuestions, updateQuestion, deleteQuestion, uploadQuestionImage, deleteQuestionImage, toggleQuestionActive, generateExplanation, bulkImportQuestions } from "../api";
 import type { Question, PaginatedResponse, BulkImportResult } from "../types";
 import Spinner from "../components/Spinner";
 import Modal from "../components/Modal";
 import Badge from "../components/Badge";
 import MathText, { sanitizeExplanationHtml } from "../components/MathText";
+import { TableSkeleton } from "../components/Skeleton";
+import { useToast } from "../components/ToastContext";
 
 const ALL_SUBJECTS: { code: string; label: string }[] = [
   { code: "accounts",         label: "Accounts" },
@@ -60,6 +63,7 @@ interface EditState {
 }
 
 export default function Questions() {
+  const { toast, confirm } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Derive filter values from URL — these are the source of truth
@@ -67,6 +71,7 @@ export default function Questions() {
   const examType = searchParams.get("exam") ?? "";
   const year = searchParams.get("year") ?? "";
   const search = searchParams.get("q") ?? "";
+  const [searchInput, setSearchInput] = useState(search);
   const hasDiagram = searchParams.get("has_diagram") ?? "";
   const missingExp = searchParams.get("missing_explanation") ?? "";
   const hasFlags = searchParams.get("has_flags") ?? "";
@@ -90,18 +95,31 @@ export default function Questions() {
   const [importResult, setImportResult] = useState<BulkImportResult | null>(null);
 
   // Update a single filter key; resets page to 1 unless changing the page itself
-  function setFilter(key: string, value: string, keepPage = false) {
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        if (value) next.set(key, value);
-        else next.delete(key);
-        if (!keepPage) next.delete("page");
-        return next;
-      },
-      { replace: true }
-    );
-  }
+  const setFilter = useCallback(
+    (key: string, value: string, keepPage = false) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (value) next.set(key, value);
+          else next.delete(key);
+          if (!keepPage) next.delete("page");
+          return next;
+        },
+        { replace: true }
+      );
+    },
+    [setSearchParams]
+  );
+
+  useEffect(() => {
+    setSearchInput(search);
+  }, [search]);
+
+  useEffect(() => {
+    if (searchInput === search) return;
+    const t = setTimeout(() => setFilter("q", searchInput), 300);
+    return () => clearTimeout(t);
+  }, [searchInput, search, setFilter]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -155,8 +173,9 @@ export default function Questions() {
       setResult((prev) =>
         prev ? { ...prev, data: prev.data.map((q) => (q.id === updated.id ? updated : q)) } : prev
       );
-    } catch (e: any) {
-      alert("Upload failed: " + e.message);
+      toast("Diagram image uploaded");
+    } catch (e: unknown) {
+      toast("Upload failed: " + (e instanceof Error ? e.message : "Unknown error"), "error");
     } finally {
       setImageUploading(false);
     }
@@ -164,13 +183,24 @@ export default function Questions() {
 
   async function handleImageDelete() {
     if (!editTarget) return;
-    if (!confirm("Remove this diagram image?")) return;
-    await deleteQuestionImage(editTarget.id);
-    const updated = { ...editTarget, image_url: undefined };
-    setEditTarget(updated as Question);
-    setResult((prev) =>
-      prev ? { ...prev, data: prev.data.map((q) => (q.id === updated.id ? (updated as Question) : q)) } : prev
-    );
+    const ok = await confirm({
+      title: "Remove diagram image?",
+      message: "The uploaded diagram will be detached from this question.",
+      confirmLabel: "Remove Image",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await deleteQuestionImage(editTarget.id);
+      const updated = { ...editTarget, image_url: undefined };
+      setEditTarget(updated as Question);
+      setResult((prev) =>
+        prev ? { ...prev, data: prev.data.map((q) => (q.id === updated.id ? (updated as Question) : q)) } : prev
+      );
+      toast("Diagram image removed");
+    } catch (e: unknown) {
+      toast(e instanceof Error ? e.message : "Failed to remove image", "error");
+    }
   }
 
   async function handleSave() {
@@ -183,9 +213,10 @@ export default function Questions() {
         explanation: editState.explanation || undefined,
       });
       setEditTarget(null);
+      toast(`Question #${editTarget.id} saved`);
       load();
     } catch (e: unknown) {
-      alert(e instanceof Error ? e.message : "Save failed");
+      toast(e instanceof Error ? e.message : "Save failed", "error");
     } finally {
       setSaving(false);
     }
@@ -197,8 +228,9 @@ export default function Questions() {
     try {
       const { explanation } = await generateExplanation(editTarget.id);
       setEditState({ ...editState, explanation });
+      toast("AI explanation generated", "info");
     } catch (e: unknown) {
-      alert(e instanceof Error ? e.message : "Generation failed");
+      toast(e instanceof Error ? e.message : "Generation failed", "error");
     } finally {
       setGenerating(false);
     }
@@ -210,8 +242,9 @@ export default function Questions() {
       setResult(prev =>
         prev ? { ...prev, data: prev.data.map(row => row.id === q.id ? { ...row, is_active: updated.is_active } : row) } : prev
       );
+      toast(`Q#${q.id} ${updated.is_active ? "activated" : "deactivated"}`);
     } catch (e: unknown) {
-      alert(e instanceof Error ? e.message : "Toggle failed");
+      toast(e instanceof Error ? e.message : "Toggle failed", "error");
     }
   }
 
@@ -220,10 +253,11 @@ export default function Questions() {
     setDeleting(true);
     try {
       await deleteQuestion(deleteTarget.id);
+      toast(`Question #${deleteTarget.id} deleted`);
       setDeleteTarget(null);
       load();
     } catch (e: unknown) {
-      alert(e instanceof Error ? e.message : "Delete failed");
+      toast(e instanceof Error ? e.message : "Delete failed", "error");
     } finally {
       setDeleting(false);
     }
@@ -240,7 +274,8 @@ export default function Questions() {
           onClick={() => { setShowImport(true); setImportResult(null); setImportFile(null); }}
           className="flex items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs font-medium text-muted transition-colors hover:border-accent/50 hover:text-white"
         >
-          ⬆ Import CSV
+          <Upload size={13} />
+          Import CSV
         </button>
       </div>
 
@@ -289,7 +324,7 @@ export default function Questions() {
                     setImportResult(result);
                     if (result.inserted > 0) load();
                   } catch (e: unknown) {
-                    alert(e instanceof Error ? e.message : "Import failed");
+                    toast(e instanceof Error ? e.message : "Import failed", "error");
                   } finally {
                     setImporting(false);
                   }
@@ -374,29 +409,29 @@ export default function Questions() {
         <input
           type="text"
           placeholder="Search by ID, source ID, or question text..."
-          value={search}
-          onChange={(e) => setFilter("q", e.target.value)}
+          value={searchInput}
+          onChange={(e) => setSearchInput(e.target.value)}
           className="min-w-48 flex-1 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-white placeholder-muted focus:border-accent focus:outline-none"
         />
 
         <button
           onClick={load}
-          className="rounded-lg border border-border bg-surface2 px-4 py-2 text-sm text-white transition-colors hover:bg-border"
+          disabled={loading}
+          className="flex items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs font-medium text-muted transition-colors hover:border-accent/50 hover:text-white disabled:opacity-50"
         >
+          <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
           Refresh
         </button>
       </div>
 
       {/* Table */}
       <div className="overflow-hidden rounded-xl border border-border bg-surface">
-        {loading ? (
-          <div className="flex items-center justify-center py-16">
-            <Spinner size="lg" />
-          </div>
+        {loading && !result ? (
+          <TableSkeleton rows={8} cols={7} />
         ) : error ? (
           <div className="p-6 text-red-400">{error}</div>
         ) : (
-          <>
+          <div className={loading ? "opacity-60 transition-opacity" : ""}>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
@@ -552,7 +587,7 @@ export default function Questions() {
                 </div>
               </div>
             )}
-          </>
+          </div>
         )}
       </div>
 

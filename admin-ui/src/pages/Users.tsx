@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { useSearchParams } from "react-router";
-import { Flame, UserX } from "lucide-react";
+import { Flame, UserX, Download, RefreshCw, Trash2, MessageSquare } from "lucide-react";
 import { getUsers, updateUserPlan, deleteUsers, exportUsersCSV, type DeleteUsersResult } from "../api";
 import type { User, PaginatedResponse } from "../types";
 import Spinner from "../components/Spinner";
@@ -8,6 +8,9 @@ import TierBadge, { tierOf } from "../components/TierBadge";
 import Modal from "../components/Modal";
 import UserActivityModal from "../components/UserActivityModal";
 import GrantPremiumModal from "../components/GrantPremiumModal";
+import QuickDMModal from "../components/QuickDMModal";
+import { TableSkeleton } from "../components/Skeleton";
+import { useToast } from "../components/ToastContext";
 
 function daysLeft(dateStr: string): string {
   const days = Math.ceil((new Date(dateStr).getTime() - Date.now()) / 86400000);
@@ -34,33 +37,12 @@ function watToday(): string {
   return new Date(Date.now() + 3600000).toISOString().split("T")[0];
 }
 
-function TrashIcon() {
-  return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <polyline points="3 6 5 6 21 6" />
-      <path d="M19 6l-1 14H6L5 6" />
-      <path d="M10 11v6M14 11v6" />
-      <path d="M9 6V4h6v2" />
-    </svg>
-  );
-}
-
-type Toast = { msg: string; type: "success" | "error" };
-
 export default function Users() {
+  const { toast: showToast, confirm } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const search = searchParams.get("q") ?? "";
+  const [searchInput, setSearchInput] = useState(search);
   const planFilter = (searchParams.get("plan") ?? "all") as "all" | "premium" | "free" | "trial";
   const sentFilter = (searchParams.get("sent") ?? "") as "" | "qotd" | "dyk";
   const sentDate = searchParams.get("sentDate") || watToday();
@@ -72,6 +54,7 @@ export default function Users() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [grantTarget, setGrantTarget] = useState<User | null>(null);
+  const [dmTarget, setDmTarget] = useState<User | null>(null);
 
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [selectAllPages, setSelectAllPages] = useState(false);
@@ -82,27 +65,33 @@ export default function Users() {
 
   const [activityUser, setActivityUser] = useState<User | null>(null);
 
-  const [toast, setToast] = useState<Toast | null>(null);
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const setFilter = useCallback(
+    (key: string, value: string, keepPage = false) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (value) next.set(key, value);
+          else next.delete(key);
+          if (!keepPage) next.delete("page");
+          return next;
+        },
+        { replace: true }
+      );
+    },
+    [setSearchParams]
+  );
 
-  function showToast(msg: string, type: Toast["type"] = "success") {
-    clearTimeout(toastTimer.current);
-    setToast({ msg, type });
-    toastTimer.current = setTimeout(() => setToast(null), 3500);
-  }
+  // Keep input synced when navigating from CommandPalette / links (?q=...)
+  useEffect(() => {
+    setSearchInput(search);
+  }, [search]);
 
-  function setFilter(key: string, value: string, keepPage = false) {
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        if (value) next.set(key, value);
-        else next.delete(key);
-        if (!keepPage) next.delete("page");
-        return next;
-      },
-      { replace: true }
-    );
-  }
+  // Debounce URL query updates so typing doesn't fire a request per keystroke
+  useEffect(() => {
+    if (searchInput === search) return;
+    const t = setTimeout(() => setFilter("q", searchInput), 300);
+    return () => clearTimeout(t);
+  }, [searchInput, search, setFilter]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -132,6 +121,13 @@ export default function Users() {
   }, [load]);
 
   async function handleRevoke(user: User) {
+    const ok = await confirm({
+      title: "Revoke Premium",
+      message: `Downgrade ${user.first_name} back to the Free plan immediately?`,
+      confirmLabel: "Revoke Premium",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await updateUserPlan(user.telegram_id, "free");
       showToast(`Premium revoked for ${user.first_name}`);
@@ -225,10 +221,11 @@ export default function Users() {
           <p className="mt-0.5 text-sm text-muted">Manage user accounts and plans</p>
         </div>
         <button
-          onClick={() => exportUsersCSV().catch((e) => alert(e.message))}
+          onClick={() => exportUsersCSV().catch((e) => showToast(e instanceof Error ? e.message : "Export failed", "error"))}
           className="flex items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs font-medium text-muted transition-colors hover:border-accent/50 hover:text-white"
         >
-          ⬇ Export CSV
+          <Download size={13} />
+          Export CSV
         </button>
       </div>
 
@@ -304,14 +301,16 @@ export default function Users() {
         <input
           type="text"
           placeholder="Search by name, username, or Telegram ID..."
-          value={search}
-          onChange={(e) => setFilter("q", e.target.value)}
+          value={searchInput}
+          onChange={(e) => setSearchInput(e.target.value)}
           className="min-w-48 flex-1 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-white placeholder-muted focus:border-accent focus:outline-none"
         />
         <button
           onClick={load}
-          className="shrink-0 rounded-lg border border-border bg-surface2 px-4 py-2 text-sm text-white transition-colors hover:bg-border"
+          disabled={loading}
+          className="flex shrink-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs font-medium text-muted transition-colors hover:border-accent/50 hover:text-white disabled:opacity-50"
         >
+          <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
           Refresh
         </button>
         {(selected.size > 0 || selectAllPages) && (
@@ -358,14 +357,12 @@ export default function Users() {
           </div>
         )}
 
-        {loading ? (
-          <div className="flex items-center justify-center py-16">
-            <Spinner size="lg" />
-          </div>
+        {loading && !result ? (
+          <TableSkeleton rows={8} cols={7} />
         ) : error ? (
           <div className="p-6 text-red-400">{error}</div>
         ) : (
-          <>
+          <div className={loading ? "opacity-60 transition-opacity" : ""}>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
@@ -491,6 +488,14 @@ export default function Users() {
                           >
                             Activity
                           </button>
+                          <button
+                            onClick={() => setDmTarget(u)}
+                            title={`Message ${u.first_name}`}
+                            className="flex items-center gap-1 whitespace-nowrap rounded border border-border bg-surface2 px-2 py-1 text-xs text-muted transition-colors hover:border-accent/30 hover:bg-accent/10 hover:text-accent"
+                          >
+                            <MessageSquare size={12} />
+                            DM
+                          </button>
                           <div className="h-4 w-px bg-border" />
                           {u.plan === "free" ? (
                             <button
@@ -524,7 +529,7 @@ export default function Users() {
                             className="rounded p-1.5 text-muted opacity-0 transition-all group-hover:opacity-100 hover:bg-red-500/10 hover:text-red-400"
                             title="Delete user"
                           >
-                            <TrashIcon />
+                            <Trash2 size={14} />
                           </button>
                         </div>
                       </td>
@@ -560,12 +565,20 @@ export default function Users() {
                 </div>
               </div>
             )}
-          </>
+          </div>
         )}
       </div>
 
       {activityUser && (
         <UserActivityModal user={activityUser} onClose={() => setActivityUser(null)} />
+      )}
+
+      {dmTarget && (
+        <QuickDMModal
+          telegramId={dmTarget.telegram_id}
+          name={dmTarget.first_name}
+          onClose={() => setDmTarget(null)}
+        />
       )}
 
       {grantTarget && (
@@ -694,17 +707,6 @@ export default function Users() {
             </div>
           </div>
         </Modal>
-      )}
-
-      {/* Toast */}
-      {toast && (
-        <div
-          className={`fixed bottom-6 right-6 z-50 rounded-lg px-4 py-3 text-sm font-medium shadow-lg transition-all ${
-            toast.type === "success" ? "bg-green-600 text-white" : "bg-red-600 text-white"
-          }`}
-        >
-          {toast.msg}
-        </div>
       )}
     </div>
   );
