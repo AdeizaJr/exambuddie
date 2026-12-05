@@ -44,9 +44,16 @@ function cacheSet(key: string, data: unknown, ttl = CACHE_TTL) {
   _cache.set(key, { data, expires: Date.now() + ttl });
 }
 
-export function invalidateCache(key?: string) {
-  if (key) _cache.delete(key);
-  else _cache.clear();
+export function invalidateCache(prefix?: string) {
+  if (!prefix) {
+    _cache.clear();
+    return;
+  }
+  for (const key of _cache.keys()) {
+    if (key === prefix || key.startsWith(prefix + "?") || key.startsWith(prefix + "/")) {
+      _cache.delete(key);
+    }
+  }
 }
 
 async function cachedReq<T>(path: string, params?: Record<string, string | number | undefined>, ttl?: number): Promise<T> {
@@ -154,7 +161,10 @@ export async function resolveFlag(
   explanation?: string,
   question_text?: string
 ): Promise<{ ok: boolean }> {
-  return req<{ ok: boolean }>("POST", `/flags/${id}/resolve`, { explanation, question_text });
+  const res = await req<{ ok: boolean }>("POST", `/flags/${id}/resolve`, { explanation, question_text });
+  invalidateCache("/flags");
+  invalidateCache("/stats");
+  return res;
 }
 
 export async function getAlerts(): Promise<SystemAlert[]> {
@@ -162,7 +172,9 @@ export async function getAlerts(): Promise<SystemAlert[]> {
 }
 
 export async function resolveAlert(id: number): Promise<{ ok: boolean }> {
-  return req<{ ok: boolean }>("POST", `/alerts/${id}/resolve`);
+  const res = await req<{ ok: boolean }>("POST", `/alerts/${id}/resolve`);
+  invalidateCache("/alerts");
+  return res;
 }
 
 export async function getBugReports(resolved = false): Promise<BugReport[]> {
@@ -179,7 +191,9 @@ export async function getBugReportPhotoUrl(id: number, index: number): Promise<s
 }
 
 export async function setBugReportResolved(id: number, resolved: boolean): Promise<{ ok: boolean }> {
-  return req<{ ok: boolean }>("POST", `/bug-reports/${id}/resolve`, { resolved });
+  const res = await req<{ ok: boolean }>("POST", `/bug-reports/${id}/resolve`, { resolved });
+  invalidateCache("/bug-reports");
+  return res;
 }
 
 export interface QuestionsFilter {
@@ -206,11 +220,17 @@ export async function getQuestions(
 }
 
 export async function updateQuestion(id: number, data: Partial<Question>): Promise<Question> {
-  return req<Question>("PUT", `/questions/${id}`, data);
+  const res = await req<Question>("PUT", `/questions/${id}`, data);
+  invalidateCache("/stats");
+  invalidateCache("/analytics");
+  return res;
 }
 
 export async function deleteQuestion(id: number): Promise<{ ok: boolean; deleted: number }> {
-  return req<{ ok: boolean; deleted: number }>("DELETE", `/questions/${id}`);
+  const res = await req<{ ok: boolean; deleted: number }>("DELETE", `/questions/${id}`);
+  invalidateCache("/stats");
+  invalidateCache("/analytics");
+  return res;
 }
 
 export async function uploadQuestionImage(id: number, file: File): Promise<Question> {
@@ -300,7 +320,11 @@ export interface DeleteUsersResult {
 export async function deleteUsers(
   payload: { ids: number[] } | { all: true; search?: string; confirmAll?: string }
 ): Promise<DeleteUsersResult> {
-  return req<DeleteUsersResult>("DELETE", "/users", payload);
+  const res = await req<DeleteUsersResult>("DELETE", "/users", payload);
+  invalidateCache("/stats");
+  invalidateCache("/subscriptions");
+  invalidateCache("/analytics");
+  return res;
 }
 
 // `notify` sends the user a Telegram message about the gift. `notified` in the reply is
@@ -312,7 +336,11 @@ export async function updateUserPlan(
   unit: "week" | "month" = "month",
   notify = false
 ): Promise<User & { notified?: boolean }> {
-  return req<User & { notified?: boolean }>("PUT", `/users/${telegramId}/plan`, { plan, duration, unit, notify });
+  const res = await req<User & { notified?: boolean }>("PUT", `/users/${telegramId}/plan`, { plan, duration, unit, notify });
+  invalidateCache("/stats");
+  invalidateCache("/subscriptions");
+  invalidateCache("/analytics");
+  return res;
 }
 
 export async function getUserActivity(telegramId: number): Promise<UserActivity> {
@@ -472,7 +500,10 @@ export async function exportUsersCSV(): Promise<void> {
 }
 
 export async function bulkImportQuestions(questions: unknown[]): Promise<BulkImportResult> {
-  return req<BulkImportResult>("POST", "/questions/bulk-import", { questions });
+  const res = await req<BulkImportResult>("POST", "/questions/bulk-import", { questions });
+  invalidateCache("/stats");
+  invalidateCache("/analytics");
+  return res;
 }
 
 export async function getPricing(): Promise<PricingSettings> {

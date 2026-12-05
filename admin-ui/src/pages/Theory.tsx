@@ -1,11 +1,14 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { useSearchParams } from "react-router";
+import { RefreshCw } from "lucide-react";
 import { getTheoryQuestions, updateTheoryQuestion, setTheoryFlags } from "../api";
 import type { TheoryQuestion, TheoryListResponse } from "../types";
 import Spinner from "../components/Spinner";
 import Modal from "../components/Modal";
 import Badge from "../components/Badge";
 import MathText from "../components/MathText";
+import { TableSkeleton } from "../components/Skeleton";
+import { useToast } from "../components/ToastContext";
 
 // Theory + practical (essay) questions, served to students by the bot's theory practice.
 // "Checked" marks a question a human has reviewed; only "On" questions are shown to students.
@@ -50,6 +53,7 @@ function Stat({ label, value, tone = "text-white" }: { label: string; value: num
 }
 
 export default function Theory() {
+  const { toast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
   const subject = searchParams.get("subject") ?? "";
   const examType = searchParams.get("exam") ?? "";
@@ -59,6 +63,7 @@ export default function Theory() {
   const active = searchParams.get("active") ?? "";
   const missingAnswer = searchParams.get("missing_answer") ?? "";
   const search = searchParams.get("q") ?? "";
+  const [searchInput, setSearchInput] = useState(search);
   const page = Math.max(1, parseInt(searchParams.get("page") ?? "1", 10));
 
   const [result, setResult] = useState<TheoryListResponse | null>(null);
@@ -70,18 +75,31 @@ export default function Theory() {
   const [editAnswer, setEditAnswer] = useState("");
   const [saving, setSaving] = useState(false);
 
-  function setFilter(key: string, value: string, keepPage = false) {
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        if (value) next.set(key, value);
-        else next.delete(key);
-        if (!keepPage) next.delete("page");
-        return next;
-      },
-      { replace: true }
-    );
-  }
+  const setFilter = useCallback(
+    (key: string, value: string, keepPage = false) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (value) next.set(key, value);
+          else next.delete(key);
+          if (!keepPage) next.delete("page");
+          return next;
+        },
+        { replace: true }
+      );
+    },
+    [setSearchParams]
+  );
+
+  useEffect(() => {
+    setSearchInput(search);
+  }, [search]);
+
+  useEffect(() => {
+    if (searchInput === search) return;
+    const t = setTimeout(() => setFilter("q", searchInput), 300);
+    return () => clearTimeout(t);
+  }, [searchInput, search, setFilter]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -121,7 +139,7 @@ export default function Theory() {
       const updated = await setTheoryFlags(q.id, { [field]: !q[field] });
       patchRow(q.id, { is_active: updated.is_active, reviewed: updated.reviewed });
     } catch (e: unknown) {
-      alert(e instanceof Error ? e.message : "Update failed");
+      toast(e instanceof Error ? e.message : "Update failed", "error");
     }
   }
 
@@ -142,8 +160,9 @@ export default function Theory() {
       });
       patchRow(updated.id, updated);
       setEditTarget(null);
+      toast(`Theory #${updated.id} saved`);
     } catch (e: unknown) {
-      alert(e instanceof Error ? e.message : "Save failed");
+      toast(e instanceof Error ? e.message : "Save failed", "error");
     } finally {
       setSaving(false);
     }
@@ -207,19 +226,24 @@ export default function Theory() {
         <input
           type="text"
           placeholder="Search by ID, source ID, or question text..."
-          value={search}
-          onChange={(e) => setFilter("q", e.target.value)}
+          value={searchInput}
+          onChange={(e) => setSearchInput(e.target.value)}
           className="min-w-48 flex-1 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-white placeholder-muted focus:border-accent focus:outline-none"
         />
-        <button onClick={load} className="rounded-lg border border-border bg-surface2 px-4 py-2 text-sm text-white transition-colors hover:bg-border">
+        <button
+          onClick={load}
+          disabled={loading}
+          className="flex items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs font-medium text-muted transition-colors hover:border-accent/50 hover:text-white disabled:opacity-50"
+        >
+          <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
           Refresh
         </button>
       </div>
 
       {/* Table */}
       <div className="overflow-hidden rounded-xl border border-border bg-surface">
-        {loading ? (
-          <div className="flex items-center justify-center py-16"><Spinner size="lg" /></div>
+        {loading && !result ? (
+          <TableSkeleton rows={8} cols={7} />
         ) : error ? (
           <div className="p-6 text-red-400">{error}</div>
         ) : !result?.data.length ? (

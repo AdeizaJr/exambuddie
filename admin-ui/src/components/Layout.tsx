@@ -21,8 +21,12 @@ import {
   Bug,
   UserPlus,
   FileText,
+  Search,
+  Sun,
+  Moon,
 } from "lucide-react";
 import Modal from "./Modal";
+import CommandPalette from "./CommandPalette";
 import { changePassword } from "../api";
 
 interface NavItem {
@@ -172,8 +176,32 @@ function ChangePasswordModal({ onClose }: { onClose: () => void }) {
 export default function Layout({ pendingFlags, pendingAlerts, pendingBugs, onLogout }: LayoutProps) {
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [isLight, setIsLight] = useState(() => document.documentElement.classList.contains("light"));
 
   function closeMobile() { setMobileOpen(false); }
+
+  function toggleTheme() {
+    const next = !isLight;
+    setIsLight(next);
+    document.documentElement.classList.toggle("light", next);
+    try {
+      localStorage.setItem("admin_theme", next ? "light" : "dark");
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((open) => !open);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   // The backdrop itself is only click-dismissible — this covers keyboard users, who
   // otherwise had no way to back out of the open sidebar short of tabbing all the way
@@ -204,6 +232,23 @@ export default function Layout({ pendingFlags, pendingAlerts, pendingBugs, onLog
       </div>
 
       <div className="mx-4 mb-3 h-px bg-border" />
+
+      {/* Quick jump / Command Palette trigger */}
+      <div className="px-3 pb-3">
+        <button
+          type="button"
+          onClick={() => { setPaletteOpen(true); closeMobile(); }}
+          className="flex w-full items-center justify-between rounded-lg border border-border bg-bg/70 px-3 py-1.5 text-xs text-muted transition-colors hover:border-accent/50 hover:text-white"
+        >
+          <span className="flex items-center gap-2">
+            <Search size={13} />
+            <span>Quick search…</span>
+          </span>
+          <kbd className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px]">
+            ⌘K
+          </kbd>
+        </button>
+      </div>
 
       {/* Nav */}
       <nav className="flex-1 space-y-4 overflow-y-auto px-2 pb-2">
@@ -249,20 +294,31 @@ export default function Layout({ pendingFlags, pendingAlerts, pendingBugs, onLog
       {/* Footer */}
       <div className="mx-4 mt-3 h-px bg-border" />
       <div className="space-y-0.5 px-2 py-3">
-        <div className="flex items-center gap-2 px-3 py-1.5">
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-success" />
-          <span className="text-xs text-muted">Live · v1.0.0</span>
+        <div className="flex items-center justify-between px-3 py-1.5">
+          <span className="flex items-center gap-2">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-success" />
+            <span className="text-xs text-muted">Live · v1.0.0</span>
+          </span>
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={isLight ? "Switch to dark mode" : "Switch to light mode"}
+            title={isLight ? "Dark mode" : "Light mode"}
+            className="flex h-7 w-7 items-center justify-center rounded-md border border-border bg-surface2 text-muted transition-colors hover:border-accent/50 hover:text-white"
+          >
+            {isLight ? <Moon size={13} /> : <Sun size={13} />}
+          </button>
         </div>
         <button
           onClick={() => { setShowChangePassword(true); closeMobile(); }}
-          className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-muted transition-all hover:bg-surface2 hover:text-white"
+          className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-muted transition-all hover:bg-surface2 hover:text-white"
         >
           <KeyRound size={16} />
           <span>Change Password</span>
         </button>
         <button
           onClick={onLogout}
-          className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-muted transition-all hover:bg-red-500/10 hover:text-red-400"
+          className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-muted transition-all hover:bg-red-500/10 hover:text-red-400"
         >
           <LogOut size={16} />
           <span>Log Out</span>
@@ -284,11 +340,29 @@ export default function Layout({ pendingFlags, pendingAlerts, pendingBugs, onLog
           </div>
           <p className="font-display text-sm font-bold text-white">ExamBuddie Admin</p>
         </div>
-        {pendingFlags + pendingAlerts + pendingBugs > 0 && (
-          <span className="ml-auto flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-xs font-bold text-white">
-            {pendingFlags + pendingAlerts + pendingBugs > 9 ? "9+" : pendingFlags + pendingAlerts + pendingBugs}
-          </span>
-        )}
+        <div className="ml-auto flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setPaletteOpen(true)}
+            aria-label="Quick search"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface2 hover:text-white"
+          >
+            <Search size={16} />
+          </button>
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={isLight ? "Switch to dark mode" : "Switch to light mode"}
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface2 hover:text-white"
+          >
+            {isLight ? <Moon size={16} /> : <Sun size={16} />}
+          </button>
+          {pendingFlags + pendingAlerts + pendingBugs > 0 && (
+            <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-xs font-bold text-white">
+              {pendingFlags + pendingAlerts + pendingBugs > 9 ? "9+" : pendingFlags + pendingAlerts + pendingBugs}
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Mobile backdrop */}
@@ -311,6 +385,12 @@ export default function Layout({ pendingFlags, pendingAlerts, pendingBugs, onLog
       </main>
 
       {showChangePassword && <ChangePasswordModal onClose={() => setShowChangePassword(false)} />}
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        isLight={isLight}
+        onToggleTheme={toggleTheme}
+      />
     </div>
   );
 }

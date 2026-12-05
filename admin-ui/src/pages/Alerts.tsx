@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useCallback } from "react";
+import { CheckCircle2, RefreshCw, CheckCheck } from "lucide-react";
 import { getAlerts, resolveAlert, invalidateCache } from "../api";
 import type { SystemAlert } from "../types";
 import Spinner from "../components/Spinner";
+import { useToast } from "../components/ToastContext";
 
 function formatDate(dateStr: string): string {
   return new Date(dateStr).toLocaleDateString("en-NG", {
@@ -25,15 +27,17 @@ interface AlertCardProps {
 }
 
 function AlertCard({ alert, onResolved }: AlertCardProps) {
+  const { toast } = useToast();
   const [resolving, setResolving] = useState(false);
 
   async function handleResolve() {
     setResolving(true);
     try {
       await resolveAlert(alert.id);
+      toast("Alert resolved");
       onResolved(alert.id);
     } catch (e: unknown) {
-      window.alert(e instanceof Error ? e.message : "Failed to resolve");
+      toast(e instanceof Error ? e.message : "Failed to resolve", "error");
       setResolving(false);
     }
   }
@@ -71,29 +75,61 @@ interface AlertsProps {
 }
 
 export default function Alerts({ onAlertsResolved }: AlertsProps) {
+  const { toast, confirm } = useToast();
   const [alerts, setAlerts] = useState<SystemAlert[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [resolvingAll, setResolvingAll] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (force = false) => {
+    if (force) {
+      setRefreshing(true);
+      invalidateCache("/alerts");
+    } else {
+      setLoading(true);
+    }
     try {
       const data = await getAlerts();
       setAlerts(data);
       setError(null);
-      onAlertsResolved?.();
+      if (force) onAlertsResolved?.();
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Failed to load alerts");
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [onAlertsResolved]);
 
-  const handleResolved = useCallback((id: number) => {
-    setAlerts(prev => prev.filter(a => a.id !== id));
-    invalidateCache("/alerts");
-    onAlertsResolved?.();
-  }, [onAlertsResolved]);
+  const handleResolved = useCallback(
+    (id: number) => {
+      setAlerts((prev) => prev.filter((a) => a.id !== id));
+      onAlertsResolved?.();
+    },
+    [onAlertsResolved]
+  );
+
+  async function handleResolveAll() {
+    const ok = await confirm({
+      title: `Resolve all ${alerts.length} alerts?`,
+      message: "This will mark every currently active system alert as resolved.",
+      confirmLabel: "Resolve All",
+    });
+    if (!ok) return;
+    setResolvingAll(true);
+    try {
+      await Promise.all(alerts.map((a) => resolveAlert(a.id)));
+      setAlerts([]);
+      onAlertsResolved?.();
+      toast(`Resolved ${alerts.length} alerts`);
+    } catch (e: unknown) {
+      toast(e instanceof Error ? e.message : "Failed to resolve all alerts", "error");
+      load(true);
+    } finally {
+      setResolvingAll(false);
+    }
+  }
 
   useEffect(() => {
     load();
@@ -110,12 +146,26 @@ export default function Alerts({ onAlertsResolved }: AlertsProps) {
               : "All clear"}
           </p>
         </div>
-        <button
-          onClick={load}
-          className="shrink-0 rounded-lg border border-border bg-surface2 px-4 py-2 text-sm text-white transition-colors hover:bg-border"
-        >
-          Refresh
-        </button>
+        <div className="flex items-center gap-2">
+          {alerts.length > 1 && (
+            <button
+              onClick={handleResolveAll}
+              disabled={resolvingAll}
+              className="flex items-center gap-1.5 rounded-lg border border-border bg-surface2 px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-border disabled:opacity-50"
+            >
+              {resolvingAll ? <Spinner size="sm" /> : <CheckCheck size={14} />}
+              Resolve All
+            </button>
+          )}
+          <button
+            onClick={() => load(true)}
+            disabled={refreshing}
+            className="flex shrink-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs font-medium text-muted transition-colors hover:border-accent/50 hover:text-white disabled:opacity-50"
+          >
+            <RefreshCw size={13} className={refreshing ? "animate-spin" : ""} />
+            Refresh
+          </button>
+        </div>
       </div>
 
       {loading ? (
@@ -128,7 +178,7 @@ export default function Alerts({ onAlertsResolved }: AlertsProps) {
         </div>
       ) : alerts.length === 0 ? (
         <div className="rounded-xl border border-border bg-surface p-12 text-center">
-          <div className="mb-3 text-4xl">✅</div>
+          <CheckCircle2 size={36} className="mx-auto mb-3 text-success" />
           <p className="font-medium text-white">No active alerts</p>
           <p className="mt-1 text-sm text-muted">Crons and background jobs report failures here</p>
         </div>

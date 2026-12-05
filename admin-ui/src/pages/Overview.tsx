@@ -1,14 +1,40 @@
 import React, { useEffect, useState, useCallback } from "react";
 import { Link } from "react-router";
-import { Users, Star, PenLine, Flag, Bell, RefreshCw, TrendingUp, Banknote, Flame, UserX, Gift, User as UserIcon } from "lucide-react";
-import { getStats, getUsers, getGrowthAnalytics, getAlerts, updateUserPlan } from "../api";
+import {
+  Users,
+  Star,
+  PenLine,
+  Flag,
+  Bell,
+  Bug,
+  RefreshCw,
+  TrendingUp,
+  Banknote,
+  Flame,
+  UserX,
+  Gift,
+  User as UserIcon,
+  MessageSquare,
+  ArrowUpRight,
+} from "lucide-react";
+import {
+  getStats,
+  getUsers,
+  getGrowthAnalytics,
+  getAlerts,
+  getBugReports,
+  updateUserPlan,
+  invalidateCache,
+} from "../api";
 import type { Stats, User, GrowthAnalytics } from "../types";
 import StatCard from "../components/StatCard";
 import TierBadge from "../components/TierBadge";
-import Spinner from "../components/Spinner";
 import UserActivityModal from "../components/UserActivityModal";
 import GrantPremiumModal from "../components/GrantPremiumModal";
+import QuickDMModal from "../components/QuickDMModal";
 import DonutChart, { SERIES_COLORS, NEUTRAL_COLOR } from "../components/DonutChart";
+import { StatGridSkeleton, TableSkeleton } from "../components/Skeleton";
+import { useToast } from "../components/ToastContext";
 
 function formatDate(dateStr: string): string {
   return new Date(dateStr).toLocaleDateString("en-NG", {
@@ -18,11 +44,19 @@ function formatDate(dateStr: string): string {
   });
 }
 
+function formatShortDay(dateStr: string): string {
+  return new Date(dateStr).toLocaleDateString("en-NG", {
+    month: "short",
+    day: "numeric",
+  });
+}
+
 function UserAvatar({ name }: { name: string }) {
   const initials = name.split(" ").map((n) => n[0]).join("").slice(0, 2).toUpperCase();
-  const hue = name.charCodeAt(0) * 37 % 360;
+  const hue = (name.charCodeAt(0) * 37) % 360;
   return (
     <div
+      data-keep-white=""
       className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-xs font-bold text-white"
       style={{ background: `hsl(${hue},50%,35%)` }}
     >
@@ -31,18 +65,46 @@ function UserAvatar({ name }: { name: string }) {
   );
 }
 
-function Sparkline({ data, color = "bg-accent" }: { data: number[]; color?: string }) {
+interface SparkPoint {
+  date: string;
+  value: number;
+}
+
+function Sparkline({
+  data,
+  color = "bg-accent",
+  formatValue = (v: number) => v.toLocaleString(),
+}: {
+  data: SparkPoint[];
+  color?: string;
+  formatValue?: (v: number) => string;
+}) {
   if (!data.length) return null;
-  const max = Math.max(...data, 1);
+  const max = Math.max(...data.map((d) => d.value), 1);
   return (
-    <div className="flex h-10 items-end gap-0.5">
-      {data.map((v, i) => (
-        <div
-          key={i}
-          className={`flex-1 rounded-sm ${color} opacity-80`}
-          style={{ height: `${Math.max(4, Math.round((v / max) * 100))}%` }}
-        />
-      ))}
+    <div>
+      <div className="flex h-14 items-end gap-1">
+        {data.map((pt, i) => (
+          <div key={pt.date || i} className="group relative flex h-full flex-1 items-end">
+            <div className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1.5 hidden -translate-x-1/2 group-hover:block">
+              <div className="whitespace-nowrap rounded-md border border-border bg-surface2 px-2 py-1 text-[11px] font-medium text-white shadow-lg">
+                <span className="text-muted">{formatShortDay(pt.date)}:</span>{" "}
+                <span className="font-mono">{formatValue(pt.value)}</span>
+              </div>
+            </div>
+            <div
+              className={`w-full rounded-t-sm ${color} opacity-80 transition-opacity group-hover:opacity-100`}
+              style={{ height: `${Math.max(6, Math.round((pt.value / max) * 100))}%` }}
+            />
+          </div>
+        ))}
+      </div>
+      {data.length >= 2 && (
+        <div className="mt-1.5 flex justify-between font-mono text-[10px] text-muted">
+          <span>{formatShortDay(data[0].date)}</span>
+          <span>{formatShortDay(data[data.length - 1].date)}</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -62,10 +124,12 @@ const examRank = (examType: string) => {
 };
 
 export default function Overview() {
+  const { toast, confirm } = useToast();
   const [stats, setStats] = useState<Stats | null>(null);
   const [recentUsers, setRecentUsers] = useState<User[]>([]);
   const [growth, setGrowth] = useState<GrowthAnalytics | null>(null);
   const [activeAlerts, setActiveAlerts] = useState(0);
+  const [openBugs, setOpenBugs] = useState(0);
   const [selectedExam, setSelectedExam] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -73,21 +137,29 @@ export default function Overview() {
   const [lastRefresh, setLastRefresh] = useState<Date>(new Date());
   const [activityUser, setActivityUser] = useState<User | null>(null);
   const [grantTarget, setGrantTarget] = useState<User | null>(null);
-  const [planMsg, setPlanMsg] = useState<{ text: string; ok: boolean } | null>(null);
+  const [dmTarget, setDmTarget] = useState<User | null>(null);
 
   const load = useCallback(async (manual = false) => {
-    if (manual) setRefreshing(true);
+    if (manual) {
+      setRefreshing(true);
+      invalidateCache("/stats");
+      invalidateCache("/analytics/growth");
+      invalidateCache("/alerts");
+      invalidateCache("/bug-reports");
+    }
     try {
-      const [s, u, g, a] = await Promise.all([
+      const [s, u, g, a, b] = await Promise.all([
         getStats(),
         getUsers({ page: 1, limit: 8, sort: "activity" }),
         getGrowthAnalytics(),
         getAlerts(),
+        getBugReports(false),
       ]);
       setStats(s);
       setRecentUsers(u.data);
       setGrowth(g);
       setActiveAlerts(a.length);
+      setOpenBugs(b.length);
       setLastRefresh(new Date());
       setError(null);
     } catch (e: unknown) {
@@ -98,29 +170,39 @@ export default function Overview() {
     }
   }, []);
 
-  function flash(text: string, ok = true) {
-    setPlanMsg({ text, ok });
-    setTimeout(() => setPlanMsg(null), 3500);
-  }
-
   async function revoke(u: User) {
+    const ok = await confirm({
+      title: "Revoke Premium",
+      message: `Downgrade ${u.first_name} back to the Free plan immediately?`,
+      confirmLabel: "Revoke Premium",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await updateUserPlan(u.telegram_id, "free");
-      flash(`Premium revoked for ${u.first_name}`);
-      load();
+      toast(`Premium revoked for ${u.first_name}`);
+      load(true);
     } catch (e: unknown) {
-      flash(e instanceof Error ? e.message : "Failed to update plan", false);
+      toast(e instanceof Error ? e.message : "Failed to update plan", "error");
     }
   }
 
   useEffect(() => {
     load();
-    const interval = setInterval(() => load(), 30_000);
+    const interval = setInterval(() => load(true), 60_000);
     return () => clearInterval(interval);
   }, [load]);
 
   if (loading) {
-    return <div className="flex h-64 items-center justify-center"><Spinner size="lg" /></div>;
+    return (
+      <div className="space-y-6 p-6">
+        <div className="h-8 w-36 animate-pulse rounded-lg bg-surface2" />
+        <StatGridSkeleton count={8} />
+        <div className="overflow-hidden rounded-xl border border-border bg-surface">
+          <TableSkeleton rows={6} cols={6} />
+        </div>
+      </div>
+    );
   }
 
   if (error) {
@@ -135,18 +217,22 @@ export default function Overview() {
     stats && stats.total_users > 0 ? Math.round((n / stats.total_users) * 100) : 0;
   // Premium here means people who hold Premium outside the free trial
   const premiumCount = stats ? Number(stats.paid_users ?? 0) + Number(stats.gifted_users ?? 0) : 0;
-  const blockedPct = stats && stats.total_users > 0
-    ? Math.round((Number(stats.blocked_users ?? 0) / stats.total_users) * 100)
-    : 0;
+  const blockedPct =
+    stats && stats.total_users > 0
+      ? Math.round((Number(stats.blocked_users ?? 0) / stats.total_users) * 100)
+      : 0;
 
-  const userSpark = growth?.userGrowth.slice(-14).map((d) => Number(d.new_users)) ?? [];
-  const revSpark = growth?.revenueGrowth.slice(-14).map((d) => Number(d.revenue_ngn)) ?? [];
+  const userSpark: SparkPoint[] =
+    growth?.userGrowth.slice(-14).map((d) => ({ date: d.date, value: Number(d.new_users) })) ?? [];
+  const revSpark: SparkPoint[] =
+    growth?.revenueGrowth.slice(-14).map((d) => ({ date: d.date, value: Number(d.revenue_ngn) })) ?? [];
   const totalExamUsers = growth?.examBreakdown.reduce((s, e) => s + Number(e.users), 0) ?? 1;
+  const needsAttentionCount = (stats?.pending_flags ?? 0) + activeAlerts + openBugs;
 
   return (
     <div className="space-y-6 p-6">
       {/* Header */}
-      <div className="flex items-start justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="font-display text-2xl font-bold text-white">Overview</h1>
           <p className="mt-0.5 text-sm text-muted">
@@ -158,15 +244,60 @@ export default function Overview() {
           disabled={refreshing}
           className="flex items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs font-medium text-muted transition-colors hover:border-accent/50 hover:text-white disabled:opacity-50"
         >
-          <RefreshCw size={12} className={refreshing ? "animate-spin" : ""} />
+          <RefreshCw size={13} className={refreshing ? "animate-spin" : ""} />
           Refresh
         </button>
       </div>
 
-      {/* Stat cards */}
+      {/* Needs Attention triage strip */}
+      {needsAttentionCount > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs">
+          <span className="font-semibold text-amber-400">Needs attention:</span>
+          {(stats?.pending_flags ?? 0) > 0 && (
+            <Link
+              to="/flags"
+              className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-1 font-medium text-white transition-colors hover:border-accent/50"
+            >
+              <Flag size={12} className="text-amber-400" />
+              {stats?.pending_flags} flag{stats?.pending_flags === 1 ? "" : "s"}
+              <ArrowUpRight size={11} className="text-muted" />
+            </Link>
+          )}
+          {openBugs > 0 && (
+            <Link
+              to="/bug-reports"
+              className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-1 font-medium text-white transition-colors hover:border-accent/50"
+            >
+              <Bug size={12} className="text-red-400" />
+              {openBugs} bug report{openBugs === 1 ? "" : "s"}
+              <ArrowUpRight size={11} className="text-muted" />
+            </Link>
+          )}
+          {activeAlerts > 0 && (
+            <Link
+              to="/alerts"
+              className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-1 font-medium text-white transition-colors hover:border-accent/50"
+            >
+              <Bell size={12} className="text-red-400" />
+              {activeAlerts} alert{activeAlerts === 1 ? "" : "s"}
+              <ArrowUpRight size={11} className="text-muted" />
+            </Link>
+          )}
+        </div>
+      )}
+
+      {/* Stat cards — every KPI links to its detail view */}
       {stats && (
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <StatCard label="Total Users" value={stats.total_users} sub={`+${stats.new_today} today`} icon={<Users size={18} />} trend="up" />
+          <Link to="/users" className="rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+            <StatCard
+              label="Total Users"
+              value={stats.total_users}
+              sub={`+${stats.new_today} today`}
+              icon={<Users size={18} />}
+              trend="up"
+            />
+          </Link>
           <Link to="/users?plan=premium" className="rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">
             <StatCard
               label="Premium"
@@ -174,6 +305,24 @@ export default function Overview() {
               sub={`${Number(stats.paid_users ?? 0)} paying · ${Number(stats.gifted_users ?? 0)} gifted`}
               icon={<Star size={18} />}
               accent
+            />
+          </Link>
+          <Link to="/subscriptions?status=active" className="rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+            <StatCard
+              label="Active Revenue"
+              value={`₦${Number(stats.total_revenue_ngn).toLocaleString()}`}
+              sub="active subscriptions"
+              icon={<Banknote size={18} />}
+              trend="up"
+            />
+          </Link>
+          <Link to="/analytics" className="rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+            <StatCard
+              label="Questions Answered"
+              value={Number(stats.total_attempts)}
+              sub={`+${Number(stats.attempts_today).toLocaleString()} today`}
+              icon={<PenLine size={18} />}
+              trend="up"
             />
           </Link>
           <Link to="/users?plan=trial" className="rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">
@@ -192,8 +341,15 @@ export default function Overview() {
               icon={<UserIcon size={18} />}
             />
           </Link>
-          <StatCard label="Questions Answered" value={Number(stats.total_attempts)} sub={`+${Number(stats.attempts_today).toLocaleString()} today`} icon={<PenLine size={18} />} trend="up" />
-          <StatCard label="Pending Flags" value={stats.pending_flags} sub={`${stats.total_questions.toLocaleString()} questions`} icon={<Flag size={18} />} />
+          <Link to="/flags" className="rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+            <StatCard
+              label="Pending Flags"
+              value={stats.pending_flags}
+              sub={`${stats.total_questions.toLocaleString()} total questions`}
+              icon={<Flag size={18} />}
+              trend={stats.pending_flags > 0 ? "down" : "neutral"}
+            />
+          </Link>
           <Link to="/users?blocked=1" className="rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">
             <StatCard
               label="Blocked the Bot"
@@ -203,7 +359,6 @@ export default function Overview() {
               trend={Number(stats.blocked_users ?? 0) > 0 ? "down" : "neutral"}
             />
           </Link>
-          <StatCard label="Active Alerts" value={activeAlerts} sub={activeAlerts > 0 ? "needs attention" : "all clear"} icon={<Bell size={18} />} trend={activeAlerts > 0 ? "down" : "neutral"} />
         </div>
       )}
 
@@ -211,33 +366,37 @@ export default function Overview() {
       {growth && (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <div className="rounded-xl border border-border bg-surface p-5">
-            <div className="flex items-center justify-between mb-3">
+            <div className="mb-3 flex items-center justify-between">
               <div>
                 <p className="text-sm text-muted">New Users (14d)</p>
-                <p className="font-display text-2xl font-bold text-white mt-0.5">
-                  {userSpark.reduce((a, b) => a + b, 0).toLocaleString()}
+                <p className="mt-0.5 font-display text-2xl font-bold text-white">
+                  {userSpark.reduce((a, b) => a + b.value, 0).toLocaleString()}
                 </p>
               </div>
               <TrendingUp size={18} className="text-success" />
             </div>
-            <Sparkline data={userSpark} color="bg-accent" />
+            <Sparkline data={userSpark} color="bg-accent" formatValue={(v) => `${v} users`} />
           </div>
 
           <div className="rounded-xl border border-border bg-surface p-5">
-            <div className="flex items-center justify-between mb-3">
+            <div className="mb-3 flex items-center justify-between">
               <div>
                 <p className="text-sm text-muted">Revenue (14d)</p>
-                <p className="font-display text-2xl font-bold text-success-light mt-0.5">
-                  ₦{revSpark.reduce((a, b) => a + b, 0).toLocaleString()}
+                <p className="mt-0.5 font-display text-2xl font-bold text-success-light">
+                  ₦{revSpark.reduce((a, b) => a + b.value, 0).toLocaleString()}
                 </p>
               </div>
               <Banknote size={18} className="text-success" />
             </div>
-            <Sparkline data={revSpark} color="bg-amber-400" />
+            <Sparkline
+              data={revSpark}
+              color="bg-amber-400"
+              formatValue={(v) => `₦${v.toLocaleString()}`}
+            />
           </div>
 
           <div className="rounded-xl border border-border bg-surface p-5">
-            <p className="text-sm text-muted mb-3">Users by Exam Type</p>
+            <p className="mb-3 text-sm text-muted">Users by Exam Type</p>
             <div className="mb-4">
               <DonutChart
                 legend={false}
@@ -268,7 +427,7 @@ export default function Overview() {
                       isSelected ? "bg-surface2 ring-1 ring-border" : "hover:bg-surface2/60"
                     } ${selectedExam && !isSelected ? "opacity-40" : ""}`}
                   >
-                    <div className="flex justify-between text-xs mb-1">
+                    <div className="mb-1 flex justify-between text-xs">
                       <span className="font-medium text-white">{e.exam_type}</span>
                       <span className="text-muted">{Number(e.users).toLocaleString()} ({pct}%)</span>
                     </div>
@@ -287,14 +446,18 @@ export default function Overview() {
       <div className="overflow-hidden rounded-xl border border-border bg-surface shadow-card">
         <div className="flex items-center justify-between border-b border-border px-5 py-4">
           <h2 className="text-sm font-semibold text-white">Most Active Users</h2>
-          <span className="text-xs text-muted">{recentUsers.length} shown</span>
+          <Link to="/users" className="text-xs font-medium text-accent hover:underline">
+            View all users →
+          </Link>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border bg-surface2/50">
                 {["Name", "Exam", "Plan", "Streak", "Last Active", "Actions"].map((h) => (
-                  <th key={h} className="px-5 py-3 text-left text-xs font-semibold uppercase tracking-wider text-muted">{h}</th>
+                  <th key={h} className="px-5 py-3 text-left text-xs font-semibold uppercase tracking-wider text-muted">
+                    {h}
+                  </th>
                 ))}
               </tr>
             </thead>
@@ -331,6 +494,14 @@ export default function Overview() {
                       >
                         Activity
                       </button>
+                      <button
+                        onClick={() => setDmTarget(u)}
+                        title={`Message ${u.first_name}`}
+                        className="flex items-center gap-1 whitespace-nowrap rounded border border-border bg-surface2 px-2 py-1 text-xs text-muted transition-colors hover:border-accent/30 hover:bg-accent/10 hover:text-accent"
+                      >
+                        <MessageSquare size={12} />
+                        DM
+                      </button>
                       {u.plan === "free" ? (
                         <button
                           onClick={() => setGrantTarget(u)}
@@ -340,19 +511,19 @@ export default function Overview() {
                         </button>
                       ) : (
                         <>
-                        <button
-                          onClick={() => setGrantTarget(u)}
-                          className="whitespace-nowrap rounded border border-accent/20 bg-accent/10 px-2.5 py-1 text-xs text-accent transition-colors hover:bg-accent/20"
-                        >
-                          Extend
-                        </button>
-                        <button
-                          onClick={() => revoke(u)}
-                          className="rounded border border-border bg-surface2 px-2.5 py-1 text-xs text-muted transition-colors hover:border-red-500/30 hover:bg-red-500/10 hover:text-red-400"
-                        >
-                          Revoke
-                        </button>
-                      </>
+                          <button
+                            onClick={() => setGrantTarget(u)}
+                            className="whitespace-nowrap rounded border border-accent/20 bg-accent/10 px-2.5 py-1 text-xs text-accent transition-colors hover:bg-accent/20"
+                          >
+                            Extend
+                          </button>
+                          <button
+                            onClick={() => revoke(u)}
+                            className="rounded border border-border bg-surface2 px-2.5 py-1 text-xs text-muted transition-colors hover:border-red-500/30 hover:bg-red-500/10 hover:text-red-400"
+                          >
+                            Revoke
+                          </button>
+                        </>
                       )}
                     </div>
                   </td>
@@ -366,24 +537,6 @@ export default function Overview() {
         </div>
       </div>
 
-      {/* Bottom stat pair */}
-      {stats && (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="rounded-xl border border-border bg-surface p-5">
-            <p className="mb-1 text-sm text-muted">Total Questions</p>
-            <p className="font-display text-3xl font-bold tracking-tight text-white">
-              {stats.total_questions.toLocaleString()}
-            </p>
-          </div>
-          <div className="rounded-xl border border-border bg-surface p-5">
-            <p className="mb-1 text-sm text-muted">Revenue (Active Subs)</p>
-            <p className="font-display text-3xl font-bold tracking-tight text-success-light">
-              ₦{Number(stats.total_revenue_ngn).toLocaleString()}
-            </p>
-          </div>
-        </div>
-      )}
-
       {activityUser && (
         <UserActivityModal user={activityUser} onClose={() => setActivityUser(null)} />
       )}
@@ -391,13 +544,19 @@ export default function Overview() {
         <GrantPremiumModal
           user={grantTarget}
           onClose={() => setGrantTarget(null)}
-          onGranted={(msg, ok) => { setGrantTarget(null); flash(msg, ok); load(); }}
+          onGranted={(msg, ok) => {
+            setGrantTarget(null);
+            toast(msg, ok ? "success" : "error");
+            load(true);
+          }}
         />
       )}
-      {planMsg && (
-        <div className={`fixed bottom-6 right-6 z-50 rounded-lg px-4 py-3 text-sm font-medium text-white shadow-lg ${planMsg.ok ? "bg-green-600" : "bg-red-600"}`}>
-          {planMsg.text}
-        </div>
+      {dmTarget && (
+        <QuickDMModal
+          telegramId={dmTarget.telegram_id}
+          name={dmTarget.first_name}
+          onClose={() => setDmTarget(null)}
+        />
       )}
     </div>
   );

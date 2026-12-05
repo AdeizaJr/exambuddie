@@ -2,6 +2,38 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --c-bg: 13 17 23;
+  --c-surface: 22 27 34;
+  --c-surface2: 33 38 45;
+  --c-surface3: 45 51 59;
+  --c-border: 48 54 61;
+  --c-muted: 139 148 158;
+  --c-accent: 59 130 246;
+  --c-accent-light: 96 165 250;
+  --c-success-light: 61 214 140;
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.4), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-card-hover: 0 4px 12px rgba(0, 0, 0, 0.5);
+  --gradient-card: linear-gradient(135deg, #161b22 0%, #1c2128 100%);
+  color-scheme: dark;
+}
+
+html.light {
+  --c-bg: 246 248 250;
+  --c-surface: 255 255 255;
+  --c-surface2: 240 243 246;
+  --c-surface3: 226 232 240;
+  --c-border: 208 215 222;
+  --c-muted: 87 96 106;
+  --c-accent: 29 78 216;
+  --c-accent-light: 29 78 216;
+  --c-success-light: 21 128 61;
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.06), 0 1px 1px rgba(15, 23, 42, 0.04);
+  --shadow-card-hover: 0 6px 18px rgba(15, 23, 42, 0.08);
+  --gradient-card: linear-gradient(135deg, #ffffff 0%, #f8fafc 100%);
+  color-scheme: light;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -9,9 +41,51 @@
 body {
   margin: 0;
   font-family: "Inter", sans-serif;
-  background-color: #0d1117;
+  background-color: rgb(var(--c-bg));
   color: #e6edf3;
   -webkit-font-smoothing: antialiased;
+}
+
+html.light body {
+  color: #1f2328;
+}
+
+/* Adapt dark-first text-white utilities automatically in light mode, while keeping
+   white text intact on solid colored fills (buttons, avatars, badges). */
+html.light .text-white:not(
+  .bg-accent,
+  .bg-accent-dark,
+  .bg-accent-deep,
+  .bg-gradient-accent,
+  .bg-red-500,
+  .bg-red-600,
+  .bg-green-600,
+  .bg-blue-600,
+  .bg-blue-700,
+  [data-keep-white]
+) {
+  color: #1f2328;
+}
+
+html.light .bg-gradient-accent .text-white,
+html.light .bg-accent-dark .text-white,
+html.light .bg-red-500 .text-white,
+html.light .bg-red-600 .text-white,
+html.light .bg-green-600 .text-white,
+html.light [data-keep-white] .text-white {
+  color: #ffffff;
+}
+
+html.light .hover\:text-white:hover:not(
+  .bg-accent,
+  .bg-accent-dark,
+  .bg-accent-deep,
+  .bg-gradient-accent,
+  .bg-red-500,
+  .bg-red-600,
+  .bg-green-600
+) {
+  color: #0f172a;
 }
 
 /* Big numbers: tight, and every digit the same width so columns line up */
@@ -26,16 +100,16 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: #161b22;
+  background: rgb(var(--c-surface));
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #30363d;
+  background: rgb(var(--c-border));
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #484f58;
+  background: rgb(var(--c-muted));
 }
 
 @media (prefers-reduced-motion: reduce) {

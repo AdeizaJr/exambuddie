@@ -1,22 +1,33 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { Suspense, lazy, useState, useEffect, useCallback } from "react";
 import { Routes, Route, Navigate, useNavigate } from "react-router";
 import Layout from "./components/Layout";
-import Overview from "./pages/Overview";
-import Questions from "./pages/Questions";
-import Theory from "./pages/Theory";
-import Users from "./pages/Users";
-import Flags from "./pages/Flags";
-import Alerts from "./pages/Alerts";
-import Subscriptions from "./pages/Subscriptions";
-import AnalyticsPage from "./pages/Analytics";
-import Broadcast from "./pages/Broadcast";
-import LeaderboardPage from "./pages/Leaderboard";
-import QOTDPage from "./pages/QOTD";
-import Pricing from "./pages/Pricing";
-import AuditLog from "./pages/AuditLog";
-import BugReports from "./pages/BugReports";
-import Signups from "./pages/Signups";
-import { getFlags, getAlerts, getBugReports, loginAdmin, logoutAdmin, LoginUnavailableError } from "./api";
+import Spinner from "./components/Spinner";
+import { ToastProvider } from "./components/ToastContext";
+import { getFlags, getAlerts, getBugReports, invalidateCache, loginAdmin, logoutAdmin, LoginUnavailableError } from "./api";
+
+const Overview = lazy(() => import("./pages/Overview"));
+const Questions = lazy(() => import("./pages/Questions"));
+const Theory = lazy(() => import("./pages/Theory"));
+const Users = lazy(() => import("./pages/Users"));
+const Flags = lazy(() => import("./pages/Flags"));
+const Alerts = lazy(() => import("./pages/Alerts"));
+const Subscriptions = lazy(() => import("./pages/Subscriptions"));
+const AnalyticsPage = lazy(() => import("./pages/Analytics"));
+const Broadcast = lazy(() => import("./pages/Broadcast"));
+const LeaderboardPage = lazy(() => import("./pages/Leaderboard"));
+const QOTDPage = lazy(() => import("./pages/QOTD"));
+const Pricing = lazy(() => import("./pages/Pricing"));
+const AuditLog = lazy(() => import("./pages/AuditLog"));
+const BugReports = lazy(() => import("./pages/BugReports"));
+const Signups = lazy(() => import("./pages/Signups"));
+
+function PageFallback() {
+  return (
+    <div className="flex h-64 items-center justify-center">
+      <Spinner size="lg" />
+    </div>
+  );
+}
 
 // ── Login page ──────────────────────────────────────────────────────────────
 function LoginPage({ onLogin }: { onLogin: (token: string) => void }) {
@@ -128,8 +139,9 @@ export default function App() {
   const [pendingAlerts, setPendingAlerts] = useState(0);
   const [pendingBugs, setPendingBugs] = useState(0);
 
-  const loadFlagCount = useCallback(async () => {
+  const loadFlagCount = useCallback(async (force = false) => {
     try {
+      if (force) invalidateCache("/flags");
       const flags = await getFlags();
       setPendingFlags(flags.length);
     } catch {
@@ -137,8 +149,9 @@ export default function App() {
     }
   }, []);
 
-  const loadAlertCount = useCallback(async () => {
+  const loadAlertCount = useCallback(async (force = false) => {
     try {
+      if (force) invalidateCache("/alerts");
       const alerts = await getAlerts();
       setPendingAlerts(alerts.length);
     } catch {
@@ -146,8 +159,9 @@ export default function App() {
     }
   }, []);
 
-  const loadBugCount = useCallback(async () => {
+  const loadBugCount = useCallback(async (force = false) => {
     try {
+      if (force) invalidateCache("/bug-reports");
       const bugs = await getBugReports(false);
       setPendingBugs(bugs.length);
     } catch {
@@ -160,54 +174,63 @@ export default function App() {
       loadFlagCount();
       loadAlertCount();
       loadBugCount();
-      const interval = setInterval(() => { loadFlagCount(); loadAlertCount(); loadBugCount(); }, 60_000);
+      const interval = setInterval(() => {
+        loadFlagCount(true);
+        loadAlertCount(true);
+        loadBugCount(true);
+      }, 60_000);
       return () => clearInterval(interval);
     }
   }, [secret, loadFlagCount, loadAlertCount, loadBugCount]);
 
   function handleLogout() {
     void logoutAdmin();
+    invalidateCache();
     localStorage.removeItem("admin_token");
     setSecret(null);
   }
 
   return (
-    <Routes>
-      {/* Public */}
-      <Route path="/login" element={<LoginPage onLogin={setSecret} />} />
+    <ToastProvider>
+      <Suspense fallback={<PageFallback />}>
+        <Routes>
+          {/* Public */}
+          <Route path="/login" element={<LoginPage onLogin={setSecret} />} />
 
-      {/* Protected — nested under Layout */}
-      <Route
-        element={
-          <ProtectedLayout
-            secret={secret ?? ""}
-            pendingFlags={pendingFlags}
-            pendingAlerts={pendingAlerts}
-            pendingBugs={pendingBugs}
-            onLogout={handleLogout}
-          />
-        }
-      >
-        <Route index element={<Navigate to="/overview" replace />} />
-        <Route path="/overview" element={<Overview />} />
-        <Route path="/questions" element={<Questions />} />
-        <Route path="/theory" element={<Theory />} />
-        <Route path="/users" element={<Users />} />
-        <Route path="/flags" element={<Flags onFlagsResolved={loadFlagCount} />} />
-        <Route path="/alerts" element={<Alerts onAlertsResolved={loadAlertCount} />} />
-        <Route path="/bug-reports" element={<BugReports onChanged={loadBugCount} />} />
-        <Route path="/subscriptions" element={<Subscriptions />} />
-        <Route path="/analytics" element={<AnalyticsPage />} />
-        <Route path="/leaderboard" element={<LeaderboardPage />} />
-        <Route path="/signups" element={<Signups />} />
-        <Route path="/broadcast" element={<Broadcast />} />
-        <Route path="/qotd" element={<QOTDPage />} />
-        <Route path="/pricing" element={<Pricing />} />
-        <Route path="/audit-log" element={<AuditLog />} />
-      </Route>
+          {/* Protected — nested under Layout */}
+          <Route
+            element={
+              <ProtectedLayout
+                secret={secret ?? ""}
+                pendingFlags={pendingFlags}
+                pendingAlerts={pendingAlerts}
+                pendingBugs={pendingBugs}
+                onLogout={handleLogout}
+              />
+            }
+          >
+            <Route index element={<Navigate to="/overview" replace />} />
+            <Route path="/overview" element={<Overview />} />
+            <Route path="/questions" element={<Questions />} />
+            <Route path="/theory" element={<Theory />} />
+            <Route path="/users" element={<Users />} />
+            <Route path="/flags" element={<Flags onFlagsResolved={() => loadFlagCount(true)} />} />
+            <Route path="/alerts" element={<Alerts onAlertsResolved={() => loadAlertCount(true)} />} />
+            <Route path="/bug-reports" element={<BugReports onChanged={() => loadBugCount(true)} />} />
+            <Route path="/subscriptions" element={<Subscriptions />} />
+            <Route path="/analytics" element={<AnalyticsPage />} />
+            <Route path="/leaderboard" element={<LeaderboardPage />} />
+            <Route path="/signups" element={<Signups />} />
+            <Route path="/broadcast" element={<Broadcast />} />
+            <Route path="/qotd" element={<QOTDPage />} />
+            <Route path="/pricing" element={<Pricing />} />
+            <Route path="/audit-log" element={<AuditLog />} />
+          </Route>
 
-      {/* Fallback */}
-      <Route path="*" element={<Navigate to={secret ? "/overview" : "/login"} replace />} />
-    </Routes>
+          {/* Fallback */}
+          <Route path="*" element={<Navigate to={secret ? "/overview" : "/login"} replace />} />
+        </Routes>
+      </Suspense>
+    </ToastProvider>
   );
 }

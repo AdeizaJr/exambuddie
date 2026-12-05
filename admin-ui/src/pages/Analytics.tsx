@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useCallback } from "react";
-import { getAnalytics, getRetention, getFunnel, getPageViewAnalytics } from "../api";
+import { RefreshCw } from "lucide-react";
+import { getAnalytics, getRetention, getFunnel, getPageViewAnalytics, invalidateCache } from "../api";
 import type { Analytics, DailyData, SubjectData, WeakTopicData, RetentionData, FunnelData, PageViewAnalytics } from "../types";
-import Spinner from "../components/Spinner";
 import DonutChart, { foldSlices, NEUTRAL_COLOR } from "../components/DonutChart";
+import { StatGridSkeleton } from "../components/Skeleton";
 
 function accuracyColor(acc: number): string {
   if (acc >= 70) return "text-success";
@@ -78,13 +79,25 @@ export default function AnalyticsPage() {
   const [retention, setRetention] = useState<RetentionData | null>(null);
   const [funnel, setFunnel] = useState<FunnelData | null>(null);
   const [pageViews, setPageViews] = useState<PageViewAnalytics | null>(null);
+  const [pvDays, setPvDays] = useState<7 | 30 | 90>(30);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (force = false) => {
+    if (force) {
+      setRefreshing(true);
+      invalidateCache("/analytics");
+    } else {
+      setLoading(true);
+    }
     try {
-      const [data, ret, fun, pv] = await Promise.all([getAnalytics(), getRetention(), getFunnel(), getPageViewAnalytics(30)]);
+      const [data, ret, fun, pv] = await Promise.all([
+        getAnalytics(),
+        getRetention(),
+        getFunnel(),
+        getPageViewAnalytics(pvDays),
+      ]);
       setAnalytics(data);
       setRetention(ret);
       setFunnel(fun);
@@ -94,17 +107,19 @@ export default function AnalyticsPage() {
       setError(e instanceof Error ? e.message : "Failed to load analytics");
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
-  }, []);
+  }, [pvDays]);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  if (loading) {
+  if (loading && !analytics) {
     return (
-      <div className="flex h-64 items-center justify-center">
-        <Spinner size="lg" />
+      <div className="space-y-6 p-6">
+        <div className="h-8 w-36 animate-pulse rounded-lg bg-surface2" />
+        <StatGridSkeleton count={4} />
       </div>
     );
   }
@@ -157,9 +172,11 @@ export default function AnalyticsPage() {
           <p className="mt-0.5 text-sm text-muted">Performance data across subjects and time</p>
         </div>
         <button
-          onClick={load}
-          className="shrink-0 rounded-lg border border-border bg-surface2 px-4 py-2 text-sm text-white transition-colors hover:bg-border"
+          onClick={() => load(true)}
+          disabled={refreshing}
+          className="flex shrink-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs font-medium text-muted transition-colors hover:border-accent/50 hover:text-white disabled:opacity-50"
         >
+          <RefreshCw size={13} className={refreshing ? "animate-spin" : ""} />
           Refresh
         </button>
       </div>
@@ -270,9 +287,25 @@ export default function AnalyticsPage() {
       {/* Web Traffic (landing page) */}
       {pageViews && (
         <div className="rounded-xl border border-border bg-surface p-5">
-          <div className="mb-4">
-            <h2 className="text-sm font-semibold text-white">Web Traffic — Last 30 Days</h2>
-            <p className="mt-0.5 text-xs text-muted">Landing page views, in-house tracking (no third-party pixel)</p>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-white">Web Traffic — Last {pvDays} Days</h2>
+              <p className="mt-0.5 text-xs text-muted">Landing page views, in-house tracking (no third-party pixel)</p>
+            </div>
+            <div className="flex gap-1 rounded-lg border border-border bg-bg p-0.5">
+              {([7, 30, 90] as const).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => setPvDays(d)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                    pvDays === d ? "bg-accent-dark text-white" : "text-muted hover:text-white"
+                  }`}
+                >
+                  {d}d
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
