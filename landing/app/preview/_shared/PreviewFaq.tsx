@@ -8,6 +8,7 @@ export function PreviewFaq({ variant }: { variant: PreviewVariant }) {
   const [open, setOpen] = useState<number | null>(0);
   const isEditorial = variant === "editorial";
   const isDark = variant === "dark";
+  const isHybrid = variant === "hybrid";
 
   return (
     <div
@@ -16,7 +17,9 @@ export function PreviewFaq({ variant }: { variant: PreviewVariant }) {
           ? "divide-[#E4DDD1] border-y border-[#E4DDD1]"
           : isDark
             ? "divide-white/10 border-y border-white/10"
-            : "divide-slate-200 border-y border-slate-200"
+            : isHybrid
+              ? "divide-slate-200 border-y border-slate-200 dark:divide-white/10 dark:border-white/10"
+              : "divide-slate-200 border-y border-slate-200"
       }`}
     >
       {faqs.slice(0, 8).map(({ q, a }, i) => {
@@ -36,7 +39,9 @@ export function PreviewFaq({ variant }: { variant: PreviewVariant }) {
                       ? "text-[#141923]"
                       : isDark
                         ? "text-white"
-                        : "text-slate-900"
+                        : isHybrid
+                          ? "text-slate-900 dark:text-white"
+                          : "text-slate-900"
                   }`}
                 >
                   {q}
@@ -49,7 +54,9 @@ export function PreviewFaq({ variant }: { variant: PreviewVariant }) {
                       ? "border-[#DDD5C7] text-[#1B3A6B]"
                       : isDark
                         ? "border-white/15 text-slate-300"
-                        : "border-slate-200 text-slate-500"
+                        : isHybrid
+                          ? "border-slate-200 text-slate-500 dark:border-white/15 dark:text-slate-300"
+                          : "border-slate-200 text-slate-500"
                   }`}
                 >
                   +
@@ -68,7 +75,9 @@ export function PreviewFaq({ variant }: { variant: PreviewVariant }) {
                       ? "text-[#4B5563]"
                       : isDark
                         ? "text-slate-400"
-                        : "text-slate-600"
+                        : isHybrid
+                          ? "text-slate-600 dark:text-slate-400"
+                          : "text-slate-600"
                   }`}
                 >
                   {a}

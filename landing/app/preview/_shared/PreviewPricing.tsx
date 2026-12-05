@@ -66,7 +66,7 @@ export function PreviewPricing({
             isEditorial
               ? "border border-[#DDD5C7] bg-[#F4EFE6]"
               : isHybrid
-                ? "border border-[#E5E0D8] bg-[#F3EFE8]"
+                ? "border border-[#E5E0D8] bg-[#F3EFE8] dark:border-white/10 dark:bg-slate-900"
                 : isDark
                   ? "border border-white/10 bg-white/[0.04]"
                   : "border border-slate-200 bg-slate-100"
@@ -91,12 +91,16 @@ export function PreviewPricing({
                       ? "bg-[#1B3A6B] text-[#FAF7F2] shadow-sm"
                       : isDark
                         ? "bg-white text-slate-950 shadow-sm"
-                        : "bg-white text-slate-900 shadow-sm"
+                        : isHybrid
+                          ? "bg-white text-slate-900 shadow-sm dark:bg-blue-600 dark:text-white"
+                          : "bg-white text-slate-900 shadow-sm"
                     : isEditorial
                       ? "text-[#4B5563] hover:text-[#141923]"
                       : isDark
                         ? "text-slate-400 hover:text-white"
-                        : "text-slate-600 hover:text-slate-900"
+                        : isHybrid
+                          ? "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                          : "text-slate-600 hover:text-slate-900"
                 }`}
               >
                 <span>{item.label}</span>
@@ -106,10 +110,14 @@ export function PreviewPricing({
                       on
                         ? isEditorial
                           ? "bg-[#DCAE57] text-[#141923]"
-                          : "bg-emerald-500/20 text-emerald-700"
+                          : isHybrid
+                            ? "bg-emerald-500/20 text-emerald-700 dark:bg-white/20 dark:text-white"
+                            : "bg-emerald-500/20 text-emerald-700"
                         : isDark
                           ? "bg-emerald-500/15 text-emerald-300"
-                          : "bg-emerald-100 text-emerald-700"
+                          : isHybrid
+                            ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
+                            : "bg-emerald-100 text-emerald-700"
                     }`}
                   >
                     {item.tag}
@@ -129,7 +137,7 @@ export function PreviewPricing({
             isEditorial
               ? "border border-[#DDD5C7] bg-[#FAF7F2]"
               : isHybrid
-                ? "border border-[#E5E0D8] bg-white shadow-xs"
+                ? "border border-[#E5E0D8] bg-white shadow-xs dark:border-white/10 dark:bg-slate-900/80"
                 : isDark
                   ? "border border-white/10 bg-white/[0.03]"
                   : "border border-slate-200 bg-white shadow-sm"
@@ -138,7 +146,7 @@ export function PreviewPricing({
           <div className="mb-6">
             <span
               className={`font-[family-name:var(--font-mono)] text-xs font-semibold tracking-wider uppercase ${
-                isEditorial ? "text-[#6B7280]" : isDark ? "text-slate-400" : "text-slate-500"
+                isEditorial ? "text-[#6B7280]" : isDark ? "text-slate-400" : isHybrid ? "text-slate-500 dark:text-slate-400" : "text-slate-500"
               }`}
             >
               Free Starter
@@ -150,16 +158,18 @@ export function PreviewPricing({
                     ? "font-[family-name:var(--font-serif)] text-5xl font-normal text-[#141923]"
                     : isDark
                       ? "font-[family-name:var(--font-jakarta)] text-white"
-                      : "font-[family-name:var(--font-jakarta)] text-slate-900"
+                      : isHybrid
+                        ? "font-[family-name:var(--font-jakarta)] text-slate-900 dark:text-white"
+                        : "font-[family-name:var(--font-jakarta)] text-slate-900"
                 }`}
               >
                 ₦0
               </span>
-              <span className={`text-sm ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+              <span className={`text-sm ${isDark ? "text-slate-400" : isHybrid ? "text-slate-500 dark:text-slate-400" : "text-slate-500"}`}>
                 forever
               </span>
             </div>
-            <p className={`mt-2 text-sm ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+            <p className={`mt-2 text-sm ${isDark ? "text-slate-400" : isHybrid ? "text-slate-600 dark:text-slate-400" : "text-slate-600"}`}>
               Includes a full 5-day Premium trial the moment you tap Start — no card needed.
             </p>
           </div>
@@ -176,7 +186,7 @@ export function PreviewPricing({
               <li
                 key={f}
                 className={`flex items-start gap-2.5 ${
-                  isDark ? "text-slate-300" : "text-slate-700"
+                  isDark ? "text-slate-300" : isHybrid ? "text-slate-700 dark:text-slate-300" : "text-slate-700"
                 }`}
               >
                 <span className="mt-0.5 text-emerald-500 font-bold">✓</span>
@@ -194,7 +204,9 @@ export function PreviewPricing({
                 ? "border border-[#1B3A6B] text-[#1B3A6B] hover:bg-[#1B3A6B] hover:text-[#FAF7F2]"
                 : isDark
                   ? "border border-white/15 bg-white/5 text-white hover:bg-white/10"
-                  : "border border-slate-300 bg-white text-slate-900 hover:border-slate-400 hover:bg-slate-50"
+                  : isHybrid
+                    ? "border border-slate-300 bg-white text-slate-900 hover:border-slate-400 hover:bg-slate-50 dark:border-white/15 dark:bg-white/5 dark:text-white dark:hover:bg-white/10"
+                    : "border border-slate-300 bg-white text-slate-900 hover:border-slate-400 hover:bg-slate-50"
             }`}
           >
             Start Free on Telegram
@@ -274,7 +286,7 @@ export function PreviewPricing({
 
       <p
         className={`mt-6 text-center text-xs ${
-          isDark ? "text-slate-500" : isEditorial ? "text-[#6B7280]" : "text-slate-500"
+          isDark ? "text-slate-500" : isEditorial ? "text-[#6B7280]" : isHybrid ? "text-slate-500 dark:text-slate-400" : "text-slate-500"
         }`}
       >
         Pay easily with Nigerian debit card, transfer, or USSD via Paystack. Cancel anytime inside the bot.
