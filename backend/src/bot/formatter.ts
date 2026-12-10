@@ -1002,14 +1002,31 @@ export function qotdResultKeyboard(questionId: number, hasUnderline: boolean) {
   return { inline_keyboard: rows };
 }
 
-export function afterAnswerKeyboard(mode?: string, hasUnderline = false, questionId?: number, hasExplanation = false) {
-  if (mode === 'quiz' || mode === 'diagnostic') {
+export function afterAnswerKeyboard(
+  mode?: string,
+  hasUnderline = false,
+  questionId?: number,
+  hasExplanation = false,
+  isLast = false
+) {
+  if (mode === 'diagnostic') {
     const rows: any[] = [
+      [{ text: isLast ? '📊 See Check-up Result' : '➡️  Next Question', callback_data: 'quiz:next' }],
       [
-        { text: '➡️  Next Question', callback_data: 'quiz:next' },
+        { text: '⏹ End check-up', callback_data: 'quiz:stop' },
         { text: '🚩 Flag', callback_data: 'flag:question' },
       ],
-      [{ text: mode === 'diagnostic' ? '⏹ End check-up' : '⏹ End CBT', callback_data: 'quiz:stop' }],
+    ];
+    if (hasUnderline) rows.splice(1, 0, [{ text: '🔤 Wrong Underline?', callback_data: 'flag:underline' }]);
+    return { inline_keyboard: rows };
+  }
+  if (mode === 'quiz') {
+    const rows: any[] = [
+      [
+        { text: isLast ? '📊 See Result' : '➡️  Next Question', callback_data: 'quiz:next' },
+        { text: '🚩 Flag', callback_data: 'flag:question' },
+      ],
+      [{ text: '⏹ End CBT', callback_data: 'quiz:stop' }],
     ];
     if (hasUnderline) rows.splice(1, 0, [{ text: '🔤 Wrong Underline?', callback_data: 'flag:underline' }]);
     if (questionId) rows.push([{ text: '⭐ Save Question', callback_data: `bookmark:toggle:${questionId}` }]);

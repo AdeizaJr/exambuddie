@@ -359,9 +359,35 @@ export async function handleQuizAnswer(ctx: any): Promise<void> {
 
   if (!isCorrect) db.addSRCard(user.id, q.id).catch(() => {});
 
+  const answered = quizState.qIndex + 1;
+  const isLast = answered >= quizState.total;
+
+  if (quizState.isDiagnostic) {
+    // Keep the check-up to one message per answer with Next Question always at the bottom.
+    // Sending separate streak-card, milestone, or first-wrong messages after the feedback
+    // scrolls Next Question off mobile screens right after Q1, above the persistent menu.
+    let feedback = fmt.correctAnswer(q, selected);
+    if (!isCorrect) {
+      const totalWrong = await db.getTotalWrongAttempts(user.id);
+      if (totalWrong === 1) {
+        feedback += `\n\n💪 <i>Don't let that stop you — getting it wrong is part of the process. Keep going!</i>`;
+      }
+    }
+    feedback += `\n\n🩺 <b>Check-up: ${answered}/${quizState.total}</b> · ${quizState.correct} right so far`;
+
+    await ctx.reply(feedback, {
+      parse_mode: 'HTML',
+      reply_markup: fmt.afterAnswerKeyboard('diagnostic', q.question_text.includes('*'), q.id, !!q.explanation, isLast),
+    });
+
+    quizState.qIndex++;
+    await redis.saveQuizState(ctx.from.id, quizState);
+    return;
+  }
+
   await ctx.reply(fmt.correctAnswer(q, selected), {
     parse_mode: 'HTML',
-    reply_markup: fmt.afterAnswerKeyboard(quizState.isDiagnostic ? 'diagnostic' : 'quiz', q.question_text.includes('*'), q.id, !!q.explanation),
+    reply_markup: fmt.afterAnswerKeyboard('quiz', q.question_text.includes('*'), q.id, !!q.explanation, isLast),
   });
 
   if (!isCorrect) {
@@ -385,9 +411,8 @@ export async function handleQuizAnswer(ctx: any): Promise<void> {
     await ctx.reply(fmt.formatStreakCard(streakResult.streak, weekActivity), { parse_mode: 'HTML' });
   }
 
-  // One-time phone nudge for users who haven't shared their number. Never during the
-  // first-session check-up: it would cover the menu and break the flow of a new student.
-  if (!quizState.isDiagnostic && !user.phone_number && !(await redis.hasSeenPhoneNudge(ctx.from.id))) {
+  // One-time phone nudge for users who haven't shared their number.
+  if (!user.phone_number && !(await redis.hasSeenPhoneNudge(ctx.from.id))) {
     await redis.markPhoneNudgeSent(ctx.from.id);
     await redis.setPhonePending(ctx.from.id);
     await ctx.reply(
