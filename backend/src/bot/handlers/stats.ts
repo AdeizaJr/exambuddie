@@ -69,7 +69,7 @@ async function sendCheckoutLink(ctx: any, user: User, plan: string): Promise<voi
   ]);
   const planInfo = payments.getPlans()[plan];
   await ctx.reply(
-    fmt.paymentLinkMessage(link, planInfo.label, txRef, currentPremiumEnd(user)),
+    fmt.paymentLinkMessage(link, planInfo.label, txRef, currentPremiumEnd(user), planInfo.recurring),
     {
       parse_mode: 'HTML',
       disable_web_page_preview: true,

@@ -6,7 +6,7 @@ import type { PreviewVariant } from "./previewData";
 
 const BOT_URL = "https://t.me/ExamBuddieBot";
 
-type Cycle = "monthly" | "term" | "yearly";
+type Cycle = "daily" | "monthly" | "term" | "yearly";
 
 function naira(amount: number): string {
   return `₦${amount.toLocaleString()}`;
@@ -20,13 +20,21 @@ export function PreviewPricing({
   variant: PreviewVariant;
 }) {
   const [cycle, setCycle] = useState<Cycle>("term");
-  const { monthly_ngn, term_ngn, yearly_ngn } = pricing;
+  const { daily_ngn, monthly_ngn, term_ngn, yearly_ngn } = pricing;
 
   const termSavings = monthly_ngn * 3 - term_ngn;
   const yearlySavings = monthly_ngn * 12 - yearly_ngn;
   const yearlyPct = Math.round((yearlySavings / (monthly_ngn * 12)) * 100);
 
   const premiumConfig = {
+    daily: {
+      price: naira(daily_ngn),
+      period: "/ 24 hours",
+      sub: "One-off 24h Day Pass — no auto-renewal, pay only when you study",
+      href: `${BOT_URL}?start=subscribe_daily`,
+      cta: "Get 24h Day Pass",
+      badge: "Pay As You Go",
+    },
     monthly: {
       price: naira(monthly_ngn),
       period: "/ month",
@@ -59,10 +67,10 @@ export function PreviewPricing({
 
   return (
     <div>
-      {/* 3-way Billing Switcher */}
+      {/* 4-way Billing Switcher */}
       <div className="mb-10 flex justify-center">
         <div
-          className={`inline-flex rounded-full p-1 ${
+          className={`inline-flex flex-wrap justify-center gap-0.5 rounded-2xl p-1 sm:rounded-full ${
             isEditorial
               ? "border border-[#DDD5C7] bg-[#F4EFE6]"
               : isHybrid
@@ -74,6 +82,7 @@ export function PreviewPricing({
         >
           {(
             [
+              { id: "daily", label: "Daily (24h)" },
               { id: "monthly", label: "Monthly" },
               { id: "term", label: "Term (3 mo)", tag: `Save ${naira(termSavings)}` },
               { id: "yearly", label: "Yearly", tag: `-${yearlyPct}%` },
@@ -85,7 +94,7 @@ export function PreviewPricing({
                 key={item.id}
                 type="button"
                 onClick={() => setCycle(item.id)}
-                className={`flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition sm:text-sm ${
+                className={`flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-semibold transition sm:px-4 sm:text-sm ${
                   on
                     ? isEditorial
                       ? "bg-[#1B3A6B] text-[#FAF7F2] shadow-sm"
@@ -289,7 +298,7 @@ export function PreviewPricing({
           isDark ? "text-slate-500" : isEditorial ? "text-[#6B7280]" : isHybrid ? "text-slate-500 dark:text-slate-400" : "text-slate-500"
         }`}
       >
-        Pay easily with Nigerian debit card, transfer, or USSD via Paystack. Cancel anytime inside the bot.
+        Pay easily with Nigerian debit card, transfer, OPay, or USSD via Paystack. Day Pass is one-off; recurring plans can be cancelled anytime inside the bot.
       </p>
     </div>
   );

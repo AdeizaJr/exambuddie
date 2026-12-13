@@ -1323,12 +1323,21 @@ export function trialEndedMessage(firstName: string): string {
 
 You're on the free plan now: ${SUBJECT_Q_LIMIT} questions per subject every ${SUBJECT_WINDOW_HRS} hours. Your stats, streak and bookmarks are all still here.
 
-Want unlimited practice, CBT mode and topic drills back? Premium starts at ₦${p.monthly_ngn.toLocaleString()} a month 👇`;
+Want unlimited practice, CBT mode and topic drills back? Premium starts at ₦${p.daily_ngn.toLocaleString()} for a 24h pass or ₦${p.monthly_ngn.toLocaleString()}/month 👇`;
 }
 
 // "27 November 2026", in Nigerian time
 function longDate(d: Date | string): string {
   return new Date(d).toLocaleDateString('en-NG', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Africa/Lagos' });
+}
+
+// "14 Dec, 10:30 am" in Nigerian time — used when expiry is within 48h (e.g. 24h Day Pass)
+function dateOrDateTime(d: Date | string): string {
+  const dt = new Date(d);
+  if (Math.abs(dt.getTime() - Date.now()) <= 48 * 60 * 60 * 1000) {
+    return dt.toLocaleString('en-NG', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Africa/Lagos' });
+  }
+  return longDate(dt);
 }
 
 const REFERRAL_PITCH =
@@ -1385,16 +1394,17 @@ Keep inviting. Every friend who practises adds another day.`;
 // For students who already have Premium (trial, gift, referral days or an early renewal).
 // Paystack counts its billing cycle from the payment date, not from when current Premium
 // ends, so say that before they pay.
-function keepYourDaysNote(currentEnd?: Date | string | null): string {
+function keepYourDaysNote(currentEnd?: Date | string | null, recurring = true): string {
   if (!currentEnd) return '';
-  return `\n\n🎁 <b>You won't lose any days.</b> You have Premium until ${longDate(currentEnd)}, and your new plan is added on top. If it auto-renews, the next charge is counted from the day you pay.`;
+  const renewNote = recurring ? ' If it auto-renews, the next charge is counted from the day you pay.' : '';
+  return `\n\n🎁 <b>You won't lose any days.</b> You have Premium until ${dateOrDateTime(currentEnd)}, and your new plan is added on top.${renewNote}`;
 }
 
 export function alreadyPaidMessage(b: { autoRenews: boolean; paidUntil: Date; renewFrom: Date }): string {
   if (b.autoRenews) {
     return `✅ <b>Your Premium renews automatically</b>, so there's nothing to pay now.\n\nTo switch plans, first cancel your current one with /billing, then use /subscribe.`;
   }
-  return `✅ <b>Your Premium is paid until ${longDate(b.paidUntil)}</b>, so there's nothing to pay now.\n\nIf it isn't set to renew automatically, you can renew with /subscribe from ${longDate(b.renewFrom)}. You can check with /billing.`;
+  return `✅ <b>Your Premium is paid until ${dateOrDateTime(b.paidUntil)}</b>, so there's nothing to pay now.\n\nIf it isn't set to renew automatically, you can renew with /subscribe from ${dateOrDateTime(b.renewFrom)}. You can check with /billing.`;
 }
 
 export function upgradeMessage(currentEnd?: Date | string | null): string {
@@ -1413,11 +1423,12 @@ Unlock everything you need to ace your exams:
 ✅ Priority support
 
 💰 <b>Pricing:</b>
+• Day Pass (24h): ₦${p.daily_ngn.toLocaleString()} <i>(one-off, no auto-renew)</i>
 • Monthly: ₦${p.monthly_ngn.toLocaleString()}/month
 • Term (3 months): ₦${p.term_ngn.toLocaleString()} <b>(save ₦${termSavings.toLocaleString()})</b>
 • Yearly: ₦${p.yearly_ngn.toLocaleString()} <b>(save ₦${yearlySavings.toLocaleString()})</b>
 
-<i>Pay with Bank Transfer, OPay, USSD, or Card — or forward the payment link to a parent/sponsor. If your card supports it, Premium auto-renews each cycle (cancel anytime with /billing).</i>${keepYourDaysNote(currentEnd)}
+<i>Pay with Bank Transfer, OPay, USSD, or Card — or forward the payment link to a parent/sponsor. Day Pass is a one-off 24h pass; Monthly, Term &amp; Yearly auto-renew if your card supports it (cancel anytime with /billing).</i>${keepYourDaysNote(currentEnd)}
 
 Choose your plan:`;
 }
@@ -1426,6 +1437,7 @@ export function subscribeKeyboard() {
   const p = getPricing();
   return {
     inline_keyboard: [
+      [{ text: `⚡ 24h Day Pass — ₦${p.daily_ngn.toLocaleString()}`, callback_data: 'subscribe:daily' }],
       [{ text: `📅 Monthly — ₦${p.monthly_ngn.toLocaleString()}`, callback_data: 'subscribe:monthly' }],
       [{ text: `📆 Term (3 months) — ₦${p.term_ngn.toLocaleString()}`, callback_data: 'subscribe:term' }],
       [{ text: `🗓️ Yearly — ₦${p.yearly_ngn.toLocaleString()} (Best Value)`, callback_data: 'subscribe:yearly' }],
@@ -1474,21 +1486,31 @@ export function paymentLinkKeyboard(opts: {
   };
 }
 
-export function paymentLinkMessage(link: string, planLabel: string, txRef: string, currentEnd?: Date | string | null): string {
+export function paymentLinkMessage(
+  link: string,
+  planLabel: string,
+  txRef: string,
+  currentEnd?: Date | string | null,
+  recurring = true
+): string {
+  const billingNote = recurring
+    ? `If your card supports it, this will auto-renew each cycle — manage or cancel anytime with /billing.`
+    : `This is a one-off 24-hour pass and will not auto-renew.`;
   return `🔗 <b>Your Secure Payment Link</b>
 
 Plan: ${planLabel}
 
 👉 <a href="${link}">Click here to pay securely</a>
 
-<i>Bank Transfer, OPay, USSD, and Card all work via Paystack. Don't have a card? Tap <b>Ask a Parent to Pay</b> below to send this link on WhatsApp — your access activates automatically once they pay.</i>${keepYourDaysNote(currentEnd)}
+<i>Bank Transfer, OPay, USSD, and Card all work via Paystack. Don't have a card? Tap <b>Ask a Parent to Pay</b> below to send this link on WhatsApp — your access activates automatically once they pay.</i>${keepYourDaysNote(currentEnd, recurring)}
 
 Reference: <code>${txRef}</code>
 
-<i>If your card supports it, this will auto-renew each cycle — manage or cancel anytime with /billing. By paying, you agree to our <a href="https://exambuddie.app/refunds">Refund Policy</a>. Subscriptions are non-refundable once activated except in cases of prolonged service outage.</i>`;
+<i>${billingNote} By paying, you agree to our <a href="https://exambuddie.app/refunds">Refund Policy</a>. Subscriptions are non-refundable once activated except in cases of prolonged service outage.</i>`;
 }
 
 const PLAN_NAME: Record<string, string> = {
+  daily: 'Day Pass (24h)',
   monthly: 'Monthly',
   term: 'Term (3mo)',
   yearly: 'Yearly',
