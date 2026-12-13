@@ -84,6 +84,7 @@ const softwareAppJsonLd = {
   offers: [
     { "@type": "Offer", price: "0", priceCurrency: "NGN", name: "Free" },
     { "@type": "Offer", price: "100", priceCurrency: "NGN", name: "24h Day Pass" },
+    { "@type": "Offer", price: "500", priceCurrency: "NGN", name: "Premium Weekly (7 days)" },
     { "@type": "Offer", price: "1500", priceCurrency: "NGN", name: "Premium Monthly" },
     { "@type": "Offer", price: "3500", priceCurrency: "NGN", name: "Premium 3-Month" },
     { "@type": "Offer", price: "12000", priceCurrency: "NGN", name: "Premium Yearly" },

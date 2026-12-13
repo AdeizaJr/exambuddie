@@ -6,7 +6,7 @@ import type { PreviewVariant } from "./previewData";
 
 const BOT_URL = "https://t.me/ExamBuddieBot";
 
-type Cycle = "daily" | "monthly" | "term" | "yearly";
+type Cycle = "daily" | "weekly" | "monthly" | "term" | "yearly";
 
 function naira(amount: number): string {
   return `₦${amount.toLocaleString()}`;
@@ -20,8 +20,9 @@ export function PreviewPricing({
   variant: PreviewVariant;
 }) {
   const [cycle, setCycle] = useState<Cycle>("term");
-  const { daily_ngn, monthly_ngn, term_ngn, yearly_ngn } = pricing;
+  const { daily_ngn, weekly_ngn, monthly_ngn, term_ngn, yearly_ngn } = pricing;
 
+  const weeklySavings = daily_ngn * 7 - weekly_ngn;
   const termSavings = monthly_ngn * 3 - term_ngn;
   const yearlySavings = monthly_ngn * 12 - yearly_ngn;
   const yearlyPct = Math.round((yearlySavings / (monthly_ngn * 12)) * 100);
@@ -34,6 +35,17 @@ export function PreviewPricing({
       href: `${BOT_URL}?start=subscribe_daily`,
       cta: "Get 24h Day Pass",
       badge: "Pay As You Go",
+    },
+    weekly: {
+      price: naira(weekly_ngn),
+      period: "/ 7 days",
+      sub:
+        weeklySavings > 0
+          ? `7 full days — save ${naira(weeklySavings)} vs daily passes, cancel anytime`
+          : `7 full days of unlimited practice — cancel anytime`,
+      href: `${BOT_URL}?start=subscribe_weekly`,
+      cta: "Start Weekly Premium",
+      badge: "7-Day Sprint",
     },
     monthly: {
       price: naira(monthly_ngn),
@@ -67,7 +79,7 @@ export function PreviewPricing({
 
   return (
     <div>
-      {/* 4-way Billing Switcher */}
+      {/* 5-way Billing Switcher */}
       <div className="mb-10 flex justify-center">
         <div
           className={`inline-flex flex-wrap justify-center gap-0.5 rounded-2xl p-1 sm:rounded-full ${
@@ -83,6 +95,7 @@ export function PreviewPricing({
           {(
             [
               { id: "daily", label: "Daily (24h)" },
+              { id: "weekly", label: "Weekly (7d)" },
               { id: "monthly", label: "Monthly" },
               { id: "term", label: "Term (3 mo)", tag: `Save ${naira(termSavings)}` },
               { id: "yearly", label: "Yearly", tag: `-${yearlyPct}%` },

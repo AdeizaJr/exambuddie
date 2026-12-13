@@ -29,7 +29,7 @@ async function set(plan, exp, subs) {
       [
         uid,
         s.plan || 'monthly',
-        s.plan === 'daily' ? 100 : 1500,
+        s.plan === 'daily' ? 100 : s.plan === 'weekly' ? 500 : 1500,
         s.status || 'active',
         s.start === undefined ? null : D(s.start),
         s.exp === undefined ? null : D(s.exp),
@@ -106,6 +106,20 @@ const cases = [
     'premium',
     4 / 24,
     [{ plan: 'daily', start: -20 / 24, exp: 4 / 24 }],
+  ],
+  [
+    'one-off weekly, 5 days left (blocks double-pay)',
+    'block',
+    'premium',
+    5,
+    [{ plan: 'weekly', start: -2, exp: 5 }],
+  ],
+  [
+    'one-off weekly, 2 days left (within 3-day renewal window)',
+    'allow',
+    'premium',
+    2,
+    [{ plan: 'weekly', start: -5, exp: 2 }],
   ],
   [
     'cancelled auto-renew, 20 days left',
