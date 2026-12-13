@@ -318,11 +318,25 @@ export default function createServer(bot: any) {
 
         // Notify user on Telegram
         try {
-          const expiry = new Date(expiresAt).toLocaleDateString('en-NG');
+          const PLAN_LABELS: Record<string, string> = {
+            daily: '24h Day Pass (one-off)',
+            monthly: 'Monthly',
+            term: 'Term (3 months)',
+            yearly: 'Annual',
+          };
+          const expiry = planType === 'daily'
+            ? new Date(expiresAt).toLocaleString('en-NG', {
+                day: 'numeric',
+                month: 'short',
+                hour: 'numeric',
+                minute: '2-digit',
+                timeZone: 'Africa/Lagos',
+              })
+            : new Date(expiresAt).toLocaleDateString('en-NG');
           await bot.telegram.sendMessage(
             user.telegram_id,
             `🎉 <b>Payment confirmed! Welcome to Premium, ${fmt.escHtml(user.first_name)}!</b>\n\n` +
-              `✅ Plan: ${planType === 'yearly' ? 'Annual' : 'Monthly'}\n` +
+              `✅ Plan: ${PLAN_LABELS[planType] || planType}\n` +
               `📅 Expires: ${expiry}\n\n` +
               `You now have <b>unlimited questions</b>, quiz mode, topic drills, and progress tracking.\n\n` +
               (resumeQuestion ? `Continuing your practice session below 👇` : `Start now: /practice`),
@@ -583,6 +597,7 @@ export default function createServer(bot: any) {
 
   // ── PUT /api/admin/pricing ──────────────────────────────────────────────────
   const PRICING_KEYS: (keyof PricingSettings)[] = [
+    'daily_ngn',
     'monthly_ngn',
     'term_ngn',
     'yearly_ngn',
@@ -1786,12 +1801,13 @@ export default function createServer(bot: any) {
 
         -- Monthly recurring revenue: each live subscription spread over the months it
         -- covers, so a yearly plan counts as one twelfth per month, not the full amount.
+        -- One-off 24h day passes are excluded so MRR doesn't spike and drop every 24h.
         (SELECT COALESCE(ROUND(SUM(
             s.amount_ngn::numeric / GREATEST(1, COALESCE(
               ROUND(EXTRACT(EPOCH FROM (s.expires_at - s.started_at)) / 2592000.0),
               CASE s.plan WHEN 'yearly' THEN 12 WHEN 'term' THEN 3 ELSE 1 END
             ))
-          )), 0) FROM subscriptions s WHERE ${LIVE_SUB}) AS mrr
+          )), 0) FROM subscriptions s WHERE ${LIVE_SUB} AND s.plan <> 'daily') AS mrr
     `);
     res.json(rows[0]);
   });

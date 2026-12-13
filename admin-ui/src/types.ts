@@ -306,6 +306,7 @@ export interface BulkImportResult {
 }
 
 export interface PricingSettings {
+  daily_ngn: number;
   monthly_ngn: number;
   term_ngn: number;
   yearly_ngn: number;

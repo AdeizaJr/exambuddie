@@ -60,7 +60,9 @@ export default function RefundsPage() {
           <section>
             <h2>Cancellation</h2>
             <p>
-              If your card supports it, Premium auto-renews each billing cycle. Send /billing in
+              The 24-hour Day Pass is a one-off purchase and never auto-renews — it simply expires
+              after 24 hours. For Monthly, Term, and Yearly plans, if your card supports it, Premium
+              auto-renews each billing cycle. Send /billing in
               the bot for a link to cancel auto-renewal or update your card at any time:
               cancellation takes effect at the end of your current paid period, and your access
               continues until then. If your card doesn&apos;t support auto-renewal, there is

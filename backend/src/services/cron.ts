@@ -162,6 +162,11 @@ export default function startCrons(rawBot: any): void {
        AND NOT (${db.ON_TRIAL_SQL})
        AND NOT EXISTS (
          SELECT 1 FROM subscriptions s
+         WHERE s.user_id = users.id AND s.status = 'active' AND s.expires_at > NOW()
+           AND s.plan = 'daily'
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM subscriptions s
          WHERE s.user_id = users.id AND s.status = 'active'
            AND s.is_recurring = TRUE AND s.cancelled_at IS NULL
            AND s.paystack_subscription_code IS NOT NULL
@@ -329,6 +334,7 @@ export default function startCrons(rawBot: any): void {
     );
 
     const PLAN_LABEL: Record<string, string> = {
+      daily: '24h Day Pass',
       monthly: 'Monthly',
       term: 'Term (3 months)',
       yearly: 'Yearly',

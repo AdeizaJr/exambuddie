@@ -69,9 +69,9 @@ export default async function TermsPage() {
           <section>
             <h2>5. Subscriptions &amp; Payment</h2>
             <ul>
-              <li>Premium plans are available as: monthly (₦{pricing.monthly_ngn.toLocaleString()}/month), a 3-month exam-season bundle (₦{pricing.term_ngn.toLocaleString()}), or yearly (₦{pricing.yearly_ngn.toLocaleString()}/year). Current pricing is always shown at the point of purchase inside the bot.</li>
+              <li>Premium plans are available as: a one-off 24-hour Day Pass (₦{pricing.daily_ngn.toLocaleString()}), monthly (₦{pricing.monthly_ngn.toLocaleString()}/month), a 3-month exam-season bundle (₦{pricing.term_ngn.toLocaleString()}), or yearly (₦{pricing.yearly_ngn.toLocaleString()}/year). Current pricing is always shown at the point of purchase inside the bot.</li>
               <li>Payments are processed by Paystack. By subscribing, you agree to Paystack&apos;s payment terms.</li>
-              <li>If your card supports recurring charges, your plan auto-renews at the end of each billing cycle using your saved card, at the then-current price for that plan. You can cancel auto-renewal at any time via the /billing command in the bot. If your card does not support recurring charges, your plan will not auto-renew and you must manually renew it via /subscribe when it expires.</li>
+              <li>The 24-hour Day Pass is a one-off purchase and never auto-renews. For Monthly, Term, and Yearly plans, if your card supports recurring charges, your plan auto-renews at the end of each billing cycle using your saved card, at the then-current price for that plan. You can cancel auto-renewal at any time via the /billing command in the bot. If your card does not support recurring charges, your plan will not auto-renew and you must manually renew it via /subscribe when it expires.</li>
               <li>Access to premium features ends immediately upon plan expiry (or upon cancellation taking effect at the end of the current billing cycle).</li>
               <li>See our <Link href="/refunds" className="text-blue-600 hover:underline">Refund Policy</Link> for eligibility details.</li>
             </ul>

@@ -18,25 +18,35 @@ export interface PlanDetails {
   amount: number;
   label: string;
   duration: number;
+  recurring: boolean;
 }
 
 export function getPlans(): Record<string, PlanDetails> {
   const p = getPricing();
   return {
+    daily: {
+      amount: p.daily_ngn,
+      label: `₦${p.daily_ngn.toLocaleString()} / 24h Day Pass (one-off)`,
+      duration: 1,
+      recurring: false,
+    },
     monthly: {
       amount: p.monthly_ngn,
       label: `₦${p.monthly_ngn.toLocaleString()}/month`,
       duration: 30,
+      recurring: true,
     },
     term: {
       amount: p.term_ngn,
       label: `₦${p.term_ngn.toLocaleString()} / 3 months (save ₦${(p.monthly_ngn * 3 - p.term_ngn).toLocaleString()})`,
       duration: 90,
+      recurring: true,
     },
     yearly: {
       amount: p.yearly_ngn,
       label: `₦${p.yearly_ngn.toLocaleString()}/year (save ₦${(p.monthly_ngn * 12 - p.yearly_ngn).toLocaleString()})`,
       duration: 365,
+      recurring: true,
     },
   };
 }
@@ -70,7 +80,9 @@ export async function getOrCreatePaystackPlan(planType: string): Promise<string>
   if (existing) return existing;
 
   const plan = getPlans()[planType];
-  if (!plan) throw new Error(`Invalid plan: ${planType}`);
+  if (!plan || !plan.recurring || !PAYSTACK_INTERVAL[planType]) {
+    throw new Error(`Invalid recurring plan: ${planType}`);
+  }
 
   const res = await axios.post(
     `${PAYSTACK_BASE}/plan`,
@@ -109,7 +121,9 @@ export async function createPaymentLink(
   const plan = getPlans()[planType];
   if (!plan) throw new Error(`Invalid plan: ${planType}`);
 
-  const planCode = await getOrCreatePaystackPlan(planType);
+  // One-off passes (e.g. 24h Day Pass) omit Paystack `plan` so Paystack never creates
+  // a recurring subscription or auto-debits the student on subsequent days.
+  const planCode = plan.recurring ? await getOrCreatePaystackPlan(planType) : null;
   const txRef = `exambuddie-${user.telegram_id}-${Date.now()}-${uuidv4().slice(0, 8)}`;
 
   // Save pending subscription to DB
@@ -119,11 +133,9 @@ export async function createPaymentLink(
     [user.id, planType, plan.amount, txRef, planCode]
   );
 
-  const payload = {
+  const payload: Record<string, any> = {
     email: `${user.telegram_id}@exambuddie.bot`,
     amount: plan.amount * 100, // required even with `plan` set — Paystack rejects the request without it
-    // Attaching `plan` auto-subscribes the customer on success, if their card supports recurring charges.
-    plan: planCode,
     currency: 'NGN',
     reference: txRef,
     callback_url: `${process.env.APP_URL}/payment/callback`,
@@ -136,6 +148,10 @@ export async function createPaymentLink(
       ],
     },
   };
+  if (planCode) {
+    // Attaching `plan` auto-subscribes the customer on success, if their card supports recurring charges.
+    payload.plan = planCode;
+  }
 
   const res = await axios.post(`${PAYSTACK_BASE}/transaction/initialize`, payload, {
     headers: headers(),
@@ -420,8 +436,16 @@ export async function getCheckoutBlock(user: User): Promise<CheckoutBlock | null
        SELECT MAX(expires_at) AS paid_until, MAX(started_at) AS last_paid_at
        FROM subscriptions
        WHERE user_id = $1 AND status = 'active' AND expires_at > NOW()
+     ),
+     latest AS (
+       SELECT started_at, expires_at
+       FROM subscriptions
+       WHERE user_id = $1 AND status = 'active' AND expires_at > NOW()
+       ORDER BY started_at DESC NULLS LAST, expires_at DESC
+       LIMIT 1
      )
      SELECT live.paid_until,
+            EXTRACT(EPOCH FROM (latest.expires_at - latest.started_at)) * 1000 AS latest_duration_ms,
             EXISTS (
               SELECT 1 FROM subscriptions s
               WHERE s.user_id = $1 AND s.status = 'active' AND s.is_recurring = TRUE
@@ -431,14 +455,22 @@ export async function getCheckoutBlock(user: User): Promise<CheckoutBlock | null
               SELECT 1 FROM subscriptions s
               WHERE s.user_id = $1 AND s.cancelled_at > live.last_paid_at
             ) AS cancelled_since_paying
-     FROM live`,
+     FROM live
+     LEFT JOIN latest ON TRUE`,
     [user.id]
   );
   const row = rows[0];
   if (!row?.paid_until) return null; // trial, gift or referral days: nothing paid is running
 
   const paidUntil = new Date(Math.min(new Date(row.paid_until).getTime(), new Date(user.plan_expires_at!).getTime()));
-  const renewFrom = new Date(paidUntil.getTime() - RENEWAL_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+  const defaultWindowMs = RENEWAL_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+  const latestDurMs = Number(row.latest_duration_ms);
+  // Short one-off passes (e.g. 24h Day Pass) would always fall inside a 3-day window,
+  // so cap the renewal window to 25% of the active pass (6h for a 24h pass).
+  const windowMs = latestDurMs > 0 && latestDurMs < defaultWindowMs * 2
+    ? Math.min(defaultWindowMs, Math.round(latestDurMs * 0.25))
+    : defaultWindowMs;
+  const renewFrom = new Date(paidUntil.getTime() - windowMs);
   if (row.auto_renews) return { autoRenews: true, paidUntil, renewFrom };
   if (row.cancelled_since_paying || renewFrom <= new Date()) return null;
   return { autoRenews: false, paidUntil, renewFrom };

@@ -25,9 +25,11 @@ async function set(plan, exp, subs) {
   ]);
   for (const s of subs)
     await db.query(
-      `INSERT INTO subscriptions(user_id,plan,amount_ngn,status,started_at,expires_at,is_recurring,paystack_subscription_code,cancelled_at) VALUES($1,'monthly',1500,$2,$3,$4,$5,$6,$7)`,
+      `INSERT INTO subscriptions(user_id,plan,amount_ngn,status,started_at,expires_at,is_recurring,paystack_subscription_code,cancelled_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
       [
         uid,
+        s.plan || 'monthly',
+        s.plan === 'daily' ? 100 : 1500,
         s.status || 'active',
         s.start === undefined ? null : D(s.start),
         s.exp === undefined ? null : D(s.exp),
@@ -90,6 +92,20 @@ const cases = [
     'premium',
     2,
     [{ start: -28, exp: 2 }],
+  ],
+  [
+    'one-off daily pass, 20 hours left (blocks double-pay)',
+    'block',
+    'premium',
+    20 / 24,
+    [{ plan: 'daily', start: -4 / 24, exp: 20 / 24 }],
+  ],
+  [
+    'one-off daily pass, 4 hours left (within 6h renewal window)',
+    'allow',
+    'premium',
+    4 / 24,
+    [{ plan: 'daily', start: -20 / 24, exp: 4 / 24 }],
   ],
   [
     'cancelled auto-renew, 20 days left',
