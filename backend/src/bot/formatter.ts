@@ -1424,11 +1424,12 @@ Unlock everything you need to ace your exams:
 
 💰 <b>Pricing:</b>
 • Day Pass (24h): ₦${p.daily_ngn.toLocaleString()} <i>(one-off, no auto-renew)</i>
+• Weekly (7 days): ₦${p.weekly_ngn.toLocaleString()}/week
 • Monthly: ₦${p.monthly_ngn.toLocaleString()}/month
 • Term (3 months): ₦${p.term_ngn.toLocaleString()} <b>(save ₦${termSavings.toLocaleString()})</b>
 • Yearly: ₦${p.yearly_ngn.toLocaleString()} <b>(save ₦${yearlySavings.toLocaleString()})</b>
 
-<i>Pay with Bank Transfer, OPay, USSD, or Card — or forward the payment link to a parent/sponsor. Day Pass is a one-off 24h pass; Monthly, Term &amp; Yearly auto-renew if your card supports it (cancel anytime with /billing).</i>${keepYourDaysNote(currentEnd)}
+<i>Pay with Bank Transfer, OPay, USSD, or Card — or forward the payment link to a parent/sponsor. Day Pass is a one-off 24h pass; Weekly, Monthly, Term &amp; Yearly auto-renew if your card supports it (cancel anytime with /billing).</i>${keepYourDaysNote(currentEnd)}
 
 Choose your plan:`;
 }
@@ -1438,9 +1439,10 @@ export function subscribeKeyboard() {
   return {
     inline_keyboard: [
       [{ text: `⚡ 24h Day Pass — ₦${p.daily_ngn.toLocaleString()}`, callback_data: 'subscribe:daily' }],
+      [{ text: `🗓️ Weekly (7 days) — ₦${p.weekly_ngn.toLocaleString()}`, callback_data: 'subscribe:weekly' }],
       [{ text: `📅 Monthly — ₦${p.monthly_ngn.toLocaleString()}`, callback_data: 'subscribe:monthly' }],
       [{ text: `📆 Term (3 months) — ₦${p.term_ngn.toLocaleString()}`, callback_data: 'subscribe:term' }],
-      [{ text: `🗓️ Yearly — ₦${p.yearly_ngn.toLocaleString()} (Best Value)`, callback_data: 'subscribe:yearly' }],
+      [{ text: `🏆 Yearly — ₦${p.yearly_ngn.toLocaleString()} (Best Value)`, callback_data: 'subscribe:yearly' }],
       [{ text: '❌ Maybe Later', callback_data: 'menu:main' }],
     ],
   };
@@ -1511,6 +1513,7 @@ Reference: <code>${txRef}</code>
 
 const PLAN_NAME: Record<string, string> = {
   daily: 'Day Pass (24h)',
+  weekly: 'Weekly (7d)',
   monthly: 'Monthly',
   term: 'Term (3mo)',
   yearly: 'Yearly',

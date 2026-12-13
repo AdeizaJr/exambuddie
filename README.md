@@ -205,7 +205,7 @@ If `API_URL` is unset, the pricing section and Terms page fall back to hardcoded
 | Referral rewards (/invite) — 2 friends → 3 days free | ✅ | ✅ |
 | Referral leaderboard | ✅ | ✅ |
 
-**Pricing:** Set from the admin dashboard's Pricing page (see /subscribe in the bot for current prices). If the customer's card supports recurring charges, Premium auto-renews each cycle via Paystack subscriptions; otherwise it's a one-off payment that expires and must be manually renewed. Cancel or manage auto-renewal anytime with /billing.
+**Pricing:** Set from the admin dashboard's Pricing page (defaults: ₦100 one-off 24h Day Pass, ₦500/week, ₦1,500/month, ₦3,500/3-month term, ₦12,000/year — see `/subscribe` in the bot for current prices). The 24h Day Pass is always a one-off purchase (no auto-renewal). For Weekly, Monthly, Term, and Yearly plans, if the customer's card supports recurring charges, Premium auto-renews each cycle via Paystack subscriptions; otherwise it's a one-off payment that expires and must be manually renewed. Cancel or manage auto-renewal anytime with `/billing`.
 
 ---
 

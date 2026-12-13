@@ -5,6 +5,7 @@ import Spinner from "../components/Spinner";
 
 const FIELDS: { key: keyof PricingSettings; label: string; hint: string; prefix?: string }[] = [
   { key: "daily_ngn", label: "Daily (24h pass)", hint: "One-off 24-hour pass (no auto-renew)", prefix: "₦" },
+  { key: "weekly_ngn", label: "Weekly (7 days)", hint: "7-day recurring plan", prefix: "₦" },
   { key: "monthly_ngn", label: "Monthly", hint: "Price per month", prefix: "₦" },
   { key: "term_ngn", label: "Term (3 months)", hint: "Exam-season bundle", prefix: "₦" },
   { key: "yearly_ngn", label: "Yearly", hint: "Best-value annual plan", prefix: "₦" },
@@ -23,6 +24,7 @@ function formatDateTime(dateStr: string): string {
 
 const KEY_LABEL: Record<string, string> = {
   daily_ngn: "Daily (24h) price",
+  weekly_ngn: "Weekly (7d) price",
   monthly_ngn: "Monthly price",
   term_ngn: "Term price",
   yearly_ngn: "Yearly price",

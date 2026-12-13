@@ -30,6 +30,12 @@ export function getPlans(): Record<string, PlanDetails> {
       duration: 1,
       recurring: false,
     },
+    weekly: {
+      amount: p.weekly_ngn,
+      label: `₦${p.weekly_ngn.toLocaleString()}/week (7 days)`,
+      duration: 7,
+      recurring: true,
+    },
     monthly: {
       amount: p.monthly_ngn,
       label: `₦${p.monthly_ngn.toLocaleString()}/month`,
@@ -56,6 +62,7 @@ export function getPlans(): Record<string, PlanDetails> {
 // code stays stable across price edits — syncPaystackPlanPrice() updates the
 // amount on the existing plan instead of creating a new one.
 const PAYSTACK_INTERVAL: Record<string, string> = {
+  weekly: 'weekly',
   monthly: 'monthly',
   term: 'quarterly',
   yearly: 'annually',

@@ -4,6 +4,7 @@ import * as db from '../db';
 
 export interface PricingSettings {
   daily_ngn: number;
+  weekly_ngn: number;
   monthly_ngn: number;
   term_ngn: number;
   yearly_ngn: number;
@@ -20,6 +21,7 @@ export interface PricingHistoryEntry {
 
 const DEFAULTS: PricingSettings = {
   daily_ngn: 100,
+  weekly_ngn: 500,
   monthly_ngn: 1500,
   term_ngn: 3500,
   yearly_ngn: 12000,
@@ -34,6 +36,7 @@ async function loadFromDb(): Promise<PricingSettings> {
   for (const row of rows) map[row.key] = row.value;
   return {
     daily_ngn: parseInt(map.daily_ngn ?? String(DEFAULTS.daily_ngn), 10),
+    weekly_ngn: parseInt(map.weekly_ngn ?? String(DEFAULTS.weekly_ngn), 10),
     monthly_ngn: parseInt(map.monthly_ngn ?? String(DEFAULTS.monthly_ngn), 10),
     term_ngn: parseInt(map.term_ngn ?? String(DEFAULTS.term_ngn), 10),
     yearly_ngn: parseInt(map.yearly_ngn ?? String(DEFAULTS.yearly_ngn), 10),

@@ -320,6 +320,7 @@ export default function createServer(bot: any) {
         try {
           const PLAN_LABELS: Record<string, string> = {
             daily: '24h Day Pass (one-off)',
+            weekly: 'Weekly (7 days)',
             monthly: 'Monthly',
             term: 'Term (3 months)',
             yearly: 'Annual',
@@ -598,6 +599,7 @@ export default function createServer(bot: any) {
   // ── PUT /api/admin/pricing ──────────────────────────────────────────────────
   const PRICING_KEYS: (keyof PricingSettings)[] = [
     'daily_ngn',
+    'weekly_ngn',
     'monthly_ngn',
     'term_ngn',
     'yearly_ngn',
@@ -624,6 +626,7 @@ export default function createServer(bot: any) {
     // Push price changes onto the live Paystack plans — applies to existing
     // recurring subscribers on their next billing cycle, not just new ones.
     const PLAN_TYPE_BY_KEY: Record<string, string> = {
+      weekly_ngn: 'weekly',
       monthly_ngn: 'monthly',
       term_ngn: 'term',
       yearly_ngn: 'yearly',

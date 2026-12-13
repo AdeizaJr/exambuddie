@@ -431,6 +431,8 @@ const migrations = [
   `CREATE INDEX IF NOT EXISTS idx_settings_history_key ON settings_history(key, updated_at DESC)`,
   // Seed pricing defaults (was previously hardcoded via env vars) — no-op if already set
   `INSERT INTO settings (key, value) VALUES
+    ('daily_ngn', '100'),
+    ('weekly_ngn', '500'),
     ('monthly_ngn', '1500'),
     ('term_ngn', '3500'),
     ('yearly_ngn', '12000'),

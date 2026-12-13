@@ -335,6 +335,7 @@ export default function startCrons(rawBot: any): void {
 
     const PLAN_LABEL: Record<string, string> = {
       daily: '24h Day Pass',
+      weekly: 'Weekly (7 days)',
       monthly: 'Monthly',
       term: 'Term (3 months)',
       yearly: 'Yearly',
