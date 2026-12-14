@@ -533,6 +533,21 @@ export async function handleAnswer(ctx: any): Promise<void> {
     const weekActivity = await db.getWeeklyActivity(user.id);
     await ctx.reply(fmt.formatStreakCard(streakResult.streak, weekActivity), { parse_mode: 'HTML' });
   }
+
+  // Once per 6-hour free window, tell free students about the low-commitment Day Pass & Weekly Plan.
+  // Includes a Next Question button on the card so it doesn't strand them scrolled above the fold.
+  if (user.plan !== 'premium') {
+    const shouldNudge = await redis.claimOnce(
+      `free_pass_promo:${ctx.from.id}`,
+      fmt.SUBJECT_WINDOW_HRS * 3600
+    ).catch(() => false);
+    if (shouldNudge) {
+      await ctx.reply(fmt.freePassPromoMessage(), {
+        parse_mode: 'HTML',
+        reply_markup: fmt.freePassPromoKeyboard(true),
+      });
+    }
+  }
 }
 
 // Shared by handleNext and handleSkip — picks the next question for a practice
