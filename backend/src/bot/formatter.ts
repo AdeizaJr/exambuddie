@@ -1673,26 +1673,64 @@ export function subjectKeyboard(selectedSubjects: string[] = [], allowedSubjects
 }
 
 export function subjectLimitMessage(subjectName: string, msLeft: number): string {
+  const p = getPricing();
   const hrs = Math.floor(msLeft / 3600000);
   const mins = Math.ceil((msLeft % 3600000) / 60000);
   const timeStr = hrs > 0 ? `${hrs}h ${mins}m` : `${mins} min`;
   return `⏰ <b>Subject limit reached!</b>
 
 You've used all ${SUBJECT_Q_LIMIT} free questions for <b>${subjectName}</b> in this ${SUBJECT_WINDOW_HRS}-hour window.
-
 Resets in <b>${timeStr}</b>.
 
-Switch to another subject or upgrade to Premium for unlimited access 👇`;
+Keep going right now — no monthly commitment needed:
+• <b>₦${p.daily_ngn.toLocaleString()}</b> — 24h Day Pass <i>(one-off, no auto-renewal)</i>
+• <b>₦${p.weekly_ngn.toLocaleString()}</b> — Weekly Plan <i>(7 days unlimited)</i>
+
+Or switch to another subject 👇`;
 }
 
 export function subjectLimitKeyboard(plan?: string) {
   const isPremium = plan === 'premium';
+  const p = getPricing();
   return {
     inline_keyboard: [
-      [{ text: '📚 Switch Subject', callback_data: 'practice:change_subject' }],
-      ...(isPremium ? [] : [[{ text: '💎 Upgrade to Premium', callback_data: 'menu:subscribe' }]]),
+      ...(isPremium ? [] : [
+        [
+          { text: `⚡ ₦${p.daily_ngn.toLocaleString()} Day Pass (24h)`, callback_data: 'subscribe:daily' },
+          { text: `🗓️ ₦${p.weekly_ngn.toLocaleString()} Weekly (7d)`, callback_data: 'subscribe:weekly' },
+        ],
+      ]),
+      [
+        { text: '📚 Switch Subject', callback_data: 'practice:change_subject' },
+        ...(isPremium ? [] : [{ text: '💎 All Plans', callback_data: 'menu:subscribe' }]),
+      ],
     ],
   };
+}
+
+export function freePassPromoMessage(): string {
+  const p = getPricing();
+  return `⚡ <b>Practise without the ${SUBJECT_Q_LIMIT}-question limit</b>
+
+Free accounts get ${SUBJECT_Q_LIMIT} questions per subject every ${SUBJECT_WINDOW_HRS} hours. You don't need a monthly subscription to unlock unlimited questions:
+
+• <b>₦${p.daily_ngn.toLocaleString()}</b> — 24h Day Pass <i>(one-off, no auto-renewal)</i>
+• <b>₦${p.weekly_ngn.toLocaleString()}</b> — Weekly Plan <i>(7 days unlimited)</i>
+
+Unlimited past questions, CBT simulator, and weak-topic drills 👇`;
+}
+
+export function freePassPromoKeyboard(includeNext = false) {
+  const p = getPricing();
+  const rows: any[][] = [
+    [{ text: `⚡ Get ₦${p.daily_ngn.toLocaleString()} Day Pass (24h)`, callback_data: 'subscribe:daily' }],
+    [{ text: `🗓️ Get ₦${p.weekly_ngn.toLocaleString()} Weekly Plan (7 days)`, callback_data: 'subscribe:weekly' }],
+    [{ text: '💎 See All Plans', callback_data: 'menu:subscribe' }],
+  ];
+  if (includeNext) {
+    rows.push([{ text: '➡️  Next Question', callback_data: 'practice:next' }]);
+  }
+  return { inline_keyboard: rows };
 }
 
 export function practiceSubjectKeyboard(subjects: string[], counts: Record<string, number> = {}) {

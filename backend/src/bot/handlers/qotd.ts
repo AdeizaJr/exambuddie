@@ -2,7 +2,14 @@
 import * as db from '../../db';
 import * as redis from '../../services/redis';
 import * as referrals from '../../services/referrals';
-import { correctAnswer, formatStreakCard, qotdResultKeyboard } from '../formatter';
+import {
+  correctAnswer,
+  formatStreakCard,
+  freePassPromoKeyboard,
+  freePassPromoMessage,
+  qotdResultKeyboard,
+  SUBJECT_WINDOW_HRS,
+} from '../formatter';
 
 const VALID_QOTD_OPTIONS = new Set(['A', 'B', 'C', 'D', 'E']);
 
@@ -61,5 +68,18 @@ export async function handleQOTDAnswer(ctx: any, questionId: string, option: str
   if (streakResult?.isFirstToday) {
     const weekActivity = await db.getWeeklyActivity(user.id);
     await ctx.reply(formatStreakCard(streakResult.streak, weekActivity), { parse_mode: 'HTML' });
+  }
+
+  if (user.plan !== 'premium') {
+    const shouldNudge = await redis.claimOnce(
+      `free_pass_promo:${ctx.from.id}`,
+      SUBJECT_WINDOW_HRS * 3600
+    ).catch(() => false);
+    if (shouldNudge) {
+      await ctx.reply(freePassPromoMessage(), {
+        parse_mode: 'HTML',
+        reply_markup: freePassPromoKeyboard(false),
+      });
+    }
   }
 }
