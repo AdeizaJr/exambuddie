@@ -9,7 +9,8 @@
       "uuid": "^14.0.1"
     },
     "qs": "^6.16.0",
-    "minimatch": "^11.0.10"
+    "minimatch": "^11.0.10",
+    "css-what": "^8.1.0"
   },
   "scripts": {
     "build": "tsc",
