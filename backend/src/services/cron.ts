@@ -10,6 +10,7 @@ import { refreshPricing } from './pricing';
 import { deleteAccount } from './accountDeletion';
 import { TRIAL_LABEL } from './trial';
 import * as fmt from '../bot/formatter';
+import { sendQuestionToChat } from '../bot/sendQuestion';
 import { SUBJECT_MAP, SUBJECT_EMOJI, examCountdown } from '../bot/formatter';
 import { endExpiredRoom } from '../bot/handlers/challenge';
 
@@ -630,29 +631,14 @@ export default function startCrons(rawBot: any): void {
             + fmt.answerOptions(q);
 
           const sessionId = uuidv4();
-          const imageUrl = q.image_url?.startsWith('/')
-            ? `${process.env.APP_URL || ''}${q.image_url}`
-            : q.image_url;
-
-          if (imageUrl) {
-            try {
-              await bot.telegram.sendPhoto(user.telegram_id, imageUrl, {
-                caption: msgText,
-                parse_mode: 'HTML',
-                reply_markup: fmt.answerKeyboard(!!q.option_e),
-              });
-            } catch {
-              await bot.telegram.sendMessage(user.telegram_id, msgText, {
-                parse_mode: 'HTML',
-                reply_markup: fmt.answerKeyboard(!!q.option_e),
-              });
-            }
-          } else {
-            await bot.telegram.sendMessage(user.telegram_id, msgText, {
-              parse_mode: 'HTML',
-              reply_markup: fmt.answerKeyboard(!!q.option_e),
-            });
-          }
+          await sendQuestionToChat(
+            bot.telegram,
+            user.telegram_id,
+            q.image_url,
+            msgText,
+            fmt.answerKeyboard(!!q.option_e),
+            'cron:daily-challenge'
+          );
 
           // Store session so the user can answer and continue (same topic for all 5)
           await redis.setSession(user.telegram_id, {
@@ -911,28 +897,14 @@ ${streakLine} → /practice`;
         if (!(await outreach.claimBudget(user.telegram_id))) { capped++; return; }
 
         try {
-          const imageUrl = q.image_url?.startsWith('/')
-            ? `${process.env.APP_URL || ''}${q.image_url}`
-            : q.image_url;
-
-          if (imageUrl) {
-            try {
-              await bot.telegram.sendPhoto(user.telegram_id, imageUrl, {
-                caption: msgText, parse_mode: 'HTML', reply_markup: keyboard,
-              });
-            } catch (photoErr: any) {
-              // If the user blocked the bot, rethrow so noteSendFailure records it;
-              // otherwise (bad image URL / caption > 1024 chars) fall back to text.
-              if (outreach.isBlockedError(photoErr)) throw photoErr;
-              await bot.telegram.sendMessage(user.telegram_id, msgText, {
-                parse_mode: 'HTML', reply_markup: keyboard,
-              });
-            }
-          } else {
-            await bot.telegram.sendMessage(user.telegram_id, msgText, {
-              parse_mode: 'HTML', reply_markup: keyboard,
-            });
-          }
+          await sendQuestionToChat(
+            bot.telegram,
+            user.telegram_id,
+            q.image_url,
+            msgText,
+            keyboard,
+            'cron:qotd'
+          );
           sent++;
           sentUserIds.push(user.id);
           if (personalizedQId) personalized++;

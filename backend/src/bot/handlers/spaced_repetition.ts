@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import * as db from '../../db';
 import * as redis from '../../services/redis';
 import * as fmt from '../formatter';
+import { sendQuestionWithCtx } from '../sendQuestion';
 import * as achievements from './achievements';
 
 export async function handleSRMenu(ctx: any): Promise<void> {
@@ -97,19 +98,7 @@ export async function handleSRStart(ctx: any): Promise<void> {
 async function sendSRCard(ctx: any, q: any, num: number, total: number): Promise<void> {
   const text = fmt.formatQuestion(q, num, total, 'sr_review') + fmt.answerOptions(q);
   const keyboard = fmt.answerKeyboard(!!q.option_e);
-  const imageUrl = q.image_url?.startsWith('/')
-    ? `${process.env.APP_URL || ''}${q.image_url}`
-    : q.image_url;
-
-  try {
-    if (imageUrl) {
-      await ctx.replyWithPhoto(imageUrl, { caption: text, parse_mode: 'HTML', reply_markup: keyboard });
-    } else {
-      await ctx.reply(text, { parse_mode: 'HTML', reply_markup: keyboard });
-    }
-  } catch {
-    await ctx.reply(text, { parse_mode: 'HTML', reply_markup: keyboard });
-  }
+  await sendQuestionWithCtx(ctx, q.image_url, text, keyboard, 'sr_review');
 }
 
 export async function handleSRAnswer(ctx: any, selected: string): Promise<void> {

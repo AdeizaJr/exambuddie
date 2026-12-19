@@ -12,6 +12,7 @@ import * as outreach from '../services/outreach';
 import { deleteAccount, BillingNotCancelledError } from '../services/accountDeletion';
 import { checkHealth } from '../services/health';
 import * as fmt from '../bot/formatter';
+import { sendQuestionToChat } from '../bot/sendQuestion';
 import miniappRouter from './miniapp';
 import { catchAsyncErrors, apiErrorHandler } from './asyncErrors';
 import { comparePassword, DUMMY_PASSWORD_HASH, hashPassword, signToken, verifyToken } from '../services/auth';
@@ -351,14 +352,7 @@ export default function createServer(bot: any) {
           try {
             const baseText = fmt.formatQuestion(resumeQuestion, resumeQNum, '?', 'practice') + fmt.answerOptions(resumeQuestion);
             const keyboard = fmt.answerKeyboard(!!resumeQuestion.option_e);
-            const imageUrl = resumeQuestion.image_url?.startsWith('/')
-              ? `${process.env.APP_URL || ''}${resumeQuestion.image_url}`
-              : resumeQuestion.image_url;
-            if (imageUrl) {
-              await bot.telegram.sendPhoto(user.telegram_id, imageUrl, { caption: baseText, parse_mode: 'HTML', reply_markup: keyboard });
-            } else {
-              await bot.telegram.sendMessage(user.telegram_id, baseText, { parse_mode: 'HTML', reply_markup: keyboard });
-            }
+            await sendQuestionToChat(bot.telegram, user.telegram_id, resumeQuestion.image_url, baseText, keyboard, 'payment:resume');
           } catch (e: any) {
             console.error(`[payment] failed to resend question ${resumeQuestion.id} to ${user.telegram_id}:`, e.message);
           }

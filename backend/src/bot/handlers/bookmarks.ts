@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import * as db from '../../db';
 import * as redis from '../../services/redis';
 import * as fmt from '../formatter';
+import { sendQuestionWithCtx } from '../sendQuestion';
 import { Question } from '../../types';
 
 async function sendBookmarkQuestion(
@@ -13,19 +14,7 @@ async function sendBookmarkQuestion(
 ): Promise<void> {
   const baseText = fmt.formatQuestion(question, qNum, total, 'revision') + fmt.answerOptions(question);
   const keyboard = fmt.answerKeyboard(!!question.option_e);
-  const imageUrl = question.image_url?.startsWith('/')
-    ? `${process.env.APP_URL || ''}${question.image_url}`
-    : question.image_url;
-
-  try {
-    if (imageUrl) {
-      await ctx.replyWithPhoto(imageUrl, { caption: baseText, parse_mode: 'HTML', reply_markup: keyboard });
-    } else {
-      await ctx.reply(baseText, { parse_mode: 'HTML', reply_markup: keyboard });
-    }
-  } catch {
-    await ctx.reply(baseText, { parse_mode: 'HTML', reply_markup: keyboard });
-  }
+  await sendQuestionWithCtx(ctx, question.image_url, baseText, keyboard, 'bookmarks');
 }
 
 export async function handleBookmarkToggle(ctx: any): Promise<void> {

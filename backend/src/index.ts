@@ -7,6 +7,7 @@ import { Telegraf } from 'telegraf';
 import * as db from './db';
 import * as redis from './services/redis';
 import * as fmt from './bot/formatter';
+import { sendQuestionWithCtx } from './bot/sendQuestion';
 
 import * as onboarding from './bot/handlers/onboarding';
 import * as practice from './bot/handlers/practice';
@@ -419,20 +420,9 @@ bot.on('callback_query', async (ctx: any) => {
     const qNum = session.qNum || 1;
     const total = session.total || '?';
     const mode = session.mode || 'practice';
-    const imageUrl = q.image_url?.startsWith('/')
-      ? `${process.env.APP_URL || ''}${q.image_url}`
-      : q.image_url;
     const text = fmt.formatQuestion(q, qNum, total, mode) + fmt.answerOptions(q);
     const keyboard = fmt.answerKeyboard(!!q.option_e);
-    try {
-      if (imageUrl) {
-        await ctx.replyWithPhoto(imageUrl, { caption: text, parse_mode: 'HTML', reply_markup: keyboard });
-      } else {
-        await ctx.reply(text, { parse_mode: 'HTML', reply_markup: keyboard });
-      }
-    } catch {
-      await ctx.reply(text, { parse_mode: 'HTML', reply_markup: keyboard });
-    }
+    await sendQuestionWithCtx(ctx, q.image_url, text, keyboard, 'resume');
     return;
   }
 

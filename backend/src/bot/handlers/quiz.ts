@@ -4,6 +4,7 @@ import * as db from '../../db';
 import * as referrals from '../../services/referrals';
 import * as redis from '../../services/redis';
 import * as fmt from '../formatter';
+import { sendQuestionWithCtx } from '../sendQuestion';
 import * as timerService from '../../services/timer';
 import * as achievements from './achievements';
 import { checkRankUp } from './achievements';
@@ -251,23 +252,13 @@ export async function sendQuizQuestion(ctx: any, quizState: QuizState): Promise<
 
   const keyboard = fmt.answerKeyboard(!!q.option_e);
   const msgText = baseText + timerLine(timerSecs);
-  const imageUrl = q.image_url?.startsWith('/')
-    ? `${process.env.APP_URL || ''}${q.image_url}`
-    : q.image_url;
-  let sentMsg;
-  let sentAsPhoto = false;
-  try {
-    if (imageUrl) {
-      sentMsg = await ctx.replyWithPhoto(imageUrl, { caption: msgText, parse_mode: 'HTML', reply_markup: keyboard });
-      sentAsPhoto = true;
-    } else {
-      sentMsg = await ctx.reply(msgText, { parse_mode: 'HTML', reply_markup: keyboard });
-    }
-  } catch (err) {
-    // Dead image link or blocked user — fall back to text so the question still gets sent
-    console.error(`[quiz] failed to send question ${q.id} to ${ctx.from.id}:`, (err as Error).message);
-    sentMsg = await ctx.reply(msgText, { parse_mode: 'HTML', reply_markup: keyboard });
-  }
+  const { message: sentMsg, sentAsPhoto, resolvedImageUrl } = await sendQuestionWithCtx(
+    ctx,
+    q.image_url,
+    msgText,
+    keyboard,
+    'quiz'
+  );
 
   if (timerSecs > 0) {
     const deadline = Date.now() + timerSecs * 1000;
@@ -279,7 +270,7 @@ export async function sendQuizQuestion(ctx: any, quizState: QuizState): Promise<
     timerService.startDisplayTimer(
       telegramId,
       timerSecs,
-      { telegram: ctx.telegram, chatId: ctx.chat.id, messageId: sentMsg.message_id, imageUrl: sentAsPhoto ? imageUrl : null, baseText, timerLine, keyboard },
+      { telegram: ctx.telegram, chatId: ctx.chat.id, messageId: sentMsg.message_id, imageUrl: sentAsPhoto ? resolvedImageUrl : null, baseText, timerLine, keyboard },
       async () => {
         const state = await redis.getQuizState(telegramId);
         if (!state || state.questionDeadline !== deadline) return;
@@ -835,10 +826,6 @@ async function sendQuizReviewItem(ctx: any, item: redis.QuizReviewItem, num: num
   const q = item.question;
   const text = fmt.formatQuestion(q, num, total, 'quiz_review')
     + fmt.answerOptions(q);
-  const imageUrl = q.image_url?.startsWith('/')
-    ? `${process.env.APP_URL || ''}${q.image_url}`
-    : q.image_url;
-
   const isLast = num >= total;
   const nextButton = isLast
     ? [{ text: '✅ Done', callback_data: 'quiz:review_done' }]
@@ -846,15 +833,7 @@ async function sendQuizReviewItem(ctx: any, item: redis.QuizReviewItem, num: num
 
   const answerResult = fmt.correctAnswer(q, item.selected);
 
-  try {
-    if (imageUrl) {
-      await ctx.replyWithPhoto(imageUrl, { caption: text, parse_mode: 'HTML' });
-    } else {
-      await ctx.reply(text, { parse_mode: 'HTML' });
-    }
-  } catch {
-    await ctx.reply(text, { parse_mode: 'HTML' });
-  }
+  await sendQuestionWithCtx(ctx, q.image_url, text, undefined, 'quiz:review');
 
   await ctx.reply(answerResult, {
     parse_mode: 'HTML',

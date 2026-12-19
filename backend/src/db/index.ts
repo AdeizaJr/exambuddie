@@ -1247,7 +1247,9 @@ export async function exportUserData(telegramId: number | string): Promise<Recor
   const tid = user.telegram_id;
   const q = async (sql: string, params: unknown[]) => (await pool.query(sql, params)).rows;
 
-  const { id: _id, referred_by: _ref, ...profile } = user;
+  const profile = { ...user };
+  delete profile.id;
+  delete profile.referred_by;
   const [
     answers, theoryAnswers, sessions, bookmarks, reviewCards, achievements, ratings, flags,
     subscriptions, trial, weeklyRanks, leaderboard, challengeRooms, challengeEntries,
