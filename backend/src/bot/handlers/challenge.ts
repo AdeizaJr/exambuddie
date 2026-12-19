@@ -2,6 +2,7 @@
 import * as db from '../../db';
 import * as redis from '../../services/redis';
 import * as fmt from '../formatter';
+import { sendQuestionToChat } from '../sendQuestion';
 import { hasValidConsent } from '../../services/consent';
 import { handleStart } from './onboarding';
 
@@ -686,18 +687,10 @@ async function sendChallengeQuestion(
     `\n\n${timeStr}`;
   const keyboard = challengeAnswerKeyboard(room.id, qIdx, !!question.option_e);
 
-  const imageUrl = question.image_url?.startsWith('/')
-    ? `${process.env.APP_URL || ''}${question.image_url}`
-    : question.image_url;
-
   try {
-    if (imageUrl) {
-      await telegram.sendPhoto(telegramId, imageUrl, { caption: msgText, parse_mode: 'HTML', reply_markup: keyboard });
-    } else {
-      await telegram.sendMessage(telegramId, msgText, { parse_mode: 'HTML', reply_markup: keyboard });
-    }
+    await sendQuestionToChat(telegram, telegramId, question.image_url, msgText, keyboard, 'challenge');
   } catch {
-    await telegram.sendMessage(telegramId, msgText, { parse_mode: 'HTML', reply_markup: keyboard }).catch(() => {});
+    // User may have blocked the bot or left the chat
   }
 }
 

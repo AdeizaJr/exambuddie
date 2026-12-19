@@ -152,7 +152,7 @@ function convertLatex(text: string, subject?: string): string {
     // negative/decimal unbraced exponents: y^-3 → y⁻³, x^-0.5 → x⁻⁰·⁵
     .replace(/\^(-\d+(?:\.\d+)?)/g, (_, e) => toSup(e))
     // bare charge superscripts: e^- → e⁻, e^+ → e⁺ (must run after digit patterns)
-    .replace(/\^\-(?!\d)/g, '⁻').replace(/\^\+(?!\d)/g, '⁺')
+    .replace(/\^-(?!\d)/g, '⁻').replace(/\^\+(?!\d)/g, '⁺')
     // fractional exponent WITH base (actual power): y^1/3 → y¹⁄₃
     .replace(/(?<=[a-zA-Z0-9])\^(\d+)\/(\d+)/g, (_, n, d) => `${toSup(n)}⁄${toSub(d)}`)
     // fraction coefficient with ^ prefix, NO base (scraper artifact): ^2/5x → ⅖x, ^3/4 → ¾
@@ -309,12 +309,12 @@ function convertLatex(text: string, subject?: string): string {
     // space between digit and fraction glyph: 1⅞ → 1 ⅞
     .replace(/(\d)([½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞])/g, '$1 $2')
     // numeric fractions: denominator is digits-only so trailing vars aren't consumed (2/5x → ⅖x not ⅖ₓ)
-    .replace(/(?<![a-zA-Z0-9\/:.])([a-zA-Z0-9]+)\/(\d+)(?![\/:])/g, (_, n, d) => {
+    .replace(/(?<![a-zA-Z0-9/:.])([a-zA-Z0-9]+)\/(\d+)(?![/:])/g, (_, n, d) => {
       const key = `${n}/${d}`;
       return UNICODE_FRACS[key] ?? `${n}⁄${d}`;
     })
     // single-letter algebraic fractions: m/n → m⁄n (single chars only — prevents sin/cos → s⁄c etc.)
-    .replace(/(?<![a-zA-Z0-9\/:.])([a-zA-Z])\/([a-zA-Z])(?![a-zA-Z\/:])/g, '$1⁄$2')
+    .replace(/(?<![a-zA-Z0-9/:.])([a-zA-Z])\/([a-zA-Z])(?![a-zA-Z/:])/g, '$1⁄$2')
     // fraction wrapped in parens by fracWrap() still leaves a bare ASCII "/" touching the
     // parens (e.g. "(-2m - 5)/4"). The rules above only re-glyph a "/" with an alphanumeric
     // right before it, so this one is missed and reaches Telegram as literal "/4" — which
@@ -754,7 +754,7 @@ export function formatExplanation(rawText: string, subject?: string): string {
       // "(6+8−5)/6x" — a "/" right after a non-alphanumeric reaches Telegram as a bot
       // command and renders as a blue link. Swap for the look-alike fraction slash. The
       // lookbehind skips closing tags ("</b>") and URL "//".
-      .replace(/(?<![A-Za-z0-9<\/:])\/(?=[A-Za-z0-9])/g, '⁄')
+      .replace(/(?<![A-Za-z0-9</:])\/(?=[A-Za-z0-9])/g, '⁄')
       .replace(/&(?!(?:amp|lt|gt|quot|#39);)/g, '&amp;')
       .replace(/<(?!\/?(?:b|i|u|code)>)/g, '&lt;');
   }
@@ -820,7 +820,7 @@ export function formatExplanation(rawText: string, subject?: string): string {
     // circle-theorem-style geometry proofs (e.g. "...quad.) a = 100°", "100° b1 = b2").
     // Short-symbol only (≤2 letters+digits per term) — the word-phrase rule above already
     // covers longer variable names, and staying short avoids swallowing genuine prose.
-    .replace(/(°|\))[ \t]+((?:\d{0,2}[a-zA-Z]\d{0,2})(?:[ \t]*[+\-][ \t]*\d{0,2}[a-zA-Z]\d{0,2})?[ \t]*=(?!=))/g, '$1\n$2')
+    .replace(/(°|\))[ \t]+((?:\d{0,2}[a-zA-Z]\d{0,2})(?:[ \t]*[+-][ \t]*\d{0,2}[a-zA-Z]\d{0,2})?[ \t]*=(?!=))/g, '$1\n$2')
     // "( where X = " → on its own line
     .replace(/\(\s*where\b/gi, '\n(where')
     .trim();
@@ -866,7 +866,7 @@ export function formatExplanation(rawText: string, subject?: string): string {
     // "2x2 - 6x", "2x(x - 3)") never got split here, and the whole run-on blob fell through
     // to the chain-collapser as if it were one giant "a = b = c" chain, shredding it into
     // nonsense fragments instead of clean per-equation lines.
-    .replace(/=\s*0\s+(?=[a-zA-Zα-ωΑ-Ω0-9(\-])/g, '= 0\n\n')
+    .replace(/=\s*0\s+(?=[a-zA-Zα-ωΑ-Ω0-9(-])/g, '= 0\n\n')
     // equation step chains: "n = a = b = c" → one step per line
     // skip if any segment between = signs contains ≥2 English words (prose, not math)
     .replace(/^.+=.+=.+$/gm, (line) => {

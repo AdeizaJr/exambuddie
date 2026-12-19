@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import * as db from '../../db';
 import * as redis from '../../services/redis';
 import * as fmt from '../formatter';
+import { sendQuestionWithCtx } from '../sendQuestion';
 import * as timerService from '../../services/timer';
 import * as referrals from '../../services/referrals';
 import * as achievements from './achievements';
@@ -45,23 +46,13 @@ async function sendQuestion(ctx: any, question: Question, session: { qNum: numbe
     : fmt.answerKeyboard(hasOptionE);
 
   const msgText = baseText + (timerSecs > 0 ? timerLine(timerSecs) : '');
-  const imageUrl = question.image_url?.startsWith('/')
-    ? `${process.env.APP_URL || ''}${question.image_url}`
-    : question.image_url;
-  let sentMsg;
-  let sentAsPhoto = false;
-  try {
-    if (imageUrl) {
-      sentMsg = await ctx.replyWithPhoto(imageUrl, { caption: msgText, parse_mode: 'HTML', reply_markup: keyboard });
-      sentAsPhoto = true;
-    } else {
-      sentMsg = await ctx.reply(msgText, { parse_mode: 'HTML', reply_markup: keyboard });
-    }
-  } catch (err) {
-    // Dead image link or blocked user — fall back to text so the question still gets sent
-    console.error(`[practice] failed to send question ${question.id} to ${ctx.from.id}:`, (err as Error).message);
-    sentMsg = await ctx.reply(msgText, { parse_mode: 'HTML', reply_markup: keyboard });
-  }
+  const { message: sentMsg, sentAsPhoto, resolvedImageUrl } = await sendQuestionWithCtx(
+    ctx,
+    question.image_url,
+    msgText,
+    keyboard,
+    'practice'
+  );
 
   if (timerSecs > 0) {
     const deadline = Date.now() + timerSecs * 1000;
@@ -72,7 +63,7 @@ async function sendQuestion(ctx: any, question: Question, session: { qNum: numbe
     timerService.startDisplayTimer(
       telegramId,
       timerSecs,
-      { telegram: ctx.telegram, chatId: ctx.chat.id, messageId: sentMsg.message_id, imageUrl: sentAsPhoto ? imageUrl : null, baseText, timerLine, keyboard },
+      { telegram: ctx.telegram, chatId: ctx.chat.id, messageId: sentMsg.message_id, imageUrl: sentAsPhoto ? resolvedImageUrl : null, baseText, timerLine, keyboard },
       async () => {
         const sess = await redis.getSession(telegramId);
         if (!sess?.questionDeadline || sess.questionDeadline !== deadline) return;

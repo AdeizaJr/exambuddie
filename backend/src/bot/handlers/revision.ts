@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import * as db from '../../db';
 import * as redis from '../../services/redis';
 import * as fmt from '../formatter';
+import { sendQuestionWithCtx } from '../sendQuestion';
 import { User, Question } from '../../types';
 
 // Sends a question for revision/bookmark sessions — avoids circular import from practice.ts
@@ -15,19 +16,7 @@ async function sendRevisionQuestion(
 ): Promise<void> {
   const baseText = fmt.formatQuestion(question, qNum, total, mode) + fmt.answerOptions(question);
   const keyboard = fmt.answerKeyboard(!!question.option_e);
-  const imageUrl = question.image_url?.startsWith('/')
-    ? `${process.env.APP_URL || ''}${question.image_url}`
-    : question.image_url;
-
-  try {
-    if (imageUrl) {
-      await ctx.replyWithPhoto(imageUrl, { caption: baseText, parse_mode: 'HTML', reply_markup: keyboard });
-    } else {
-      await ctx.reply(baseText, { parse_mode: 'HTML', reply_markup: keyboard });
-    }
-  } catch {
-    await ctx.reply(baseText, { parse_mode: 'HTML', reply_markup: keyboard });
-  }
+  await sendQuestionWithCtx(ctx, question.image_url, baseText, keyboard, 'revision');
 }
 
 export async function startRevisionSession(ctx: any, user: User, questions: Question[]): Promise<void> {
