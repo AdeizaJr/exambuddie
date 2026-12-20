@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { useSearchParams } from "react-router";
 import { RefreshCw } from "lucide-react";
-import { getTheoryQuestions, updateTheoryQuestion, setTheoryFlags } from "../api";
-import type { TheoryQuestion, TheoryListResponse } from "../types";
+import { getTheoryQuestions, getTheoryStats, updateTheoryQuestion, setTheoryFlags } from "../api";
+import type { TheoryQuestion, TheoryListResponse, TheoryPracticeStats } from "../types";
 import Spinner from "../components/Spinner";
 import Modal from "../components/Modal";
 import Badge from "../components/Badge";
@@ -67,6 +67,7 @@ export default function Theory() {
   const page = Math.max(1, parseInt(searchParams.get("page") ?? "1", 10));
 
   const [result, setResult] = useState<TheoryListResponse | null>(null);
+  const [practiceStats, setPracticeStats] = useState<TheoryPracticeStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [viewTarget, setViewTarget] = useState<TheoryQuestion | null>(null);
@@ -129,6 +130,10 @@ export default function Theory() {
     load();
   }, [load]);
 
+  useEffect(() => {
+    getTheoryStats().then(setPracticeStats).catch(() => {});
+  }, []);
+
   function patchRow(id: number, patch: Partial<TheoryQuestion>) {
     setResult((prev) => (prev ? { ...prev, data: prev.data.map((r) => (r.id === id ? { ...r, ...patch } : r)) } : prev));
     setViewTarget((v) => (v && v.id === id ? { ...v, ...patch } : v));
@@ -185,6 +190,68 @@ export default function Theory() {
           <Stat label="Checked" value={counts.reviewed} tone="text-success" />
           <Stat label="Waiting" value={counts.total - counts.reviewed} tone="text-amber-400" />
           <Stat label="No answer" value={counts.missing_answer} tone={counts.missing_answer ? "text-red-400" : "text-white"} />
+        </div>
+      )}
+
+      {practiceStats && (
+        <div className="rounded-xl border border-border bg-surface p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-white">Student Practice</h2>
+              <p className="text-xs text-muted">
+                Attempts logged when students type an answer or tap Show answer in the bot.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-4 text-xs">
+              <div>
+                <span className="text-muted">Total: </span>
+                <span className="font-semibold text-white">{practiceStats.summary.total_attempts.toLocaleString()}</span>
+              </div>
+              <div>
+                <span className="text-muted">Students: </span>
+                <span className="font-semibold text-white">{practiceStats.summary.unique_students.toLocaleString()}</span>
+              </div>
+              <div>
+                <span className="text-muted">Typed: </span>
+                <span className="font-semibold text-success">
+                  {practiceStats.summary.typed_answers.toLocaleString()}
+                  {practiceStats.summary.total_attempts > 0
+                    ? ` (${Math.round((practiceStats.summary.typed_answers / practiceStats.summary.total_attempts) * 100)}%)`
+                    : ""}
+                </span>
+              </div>
+              <div>
+                <span className="text-muted">Last 7d: </span>
+                <span className="font-semibold text-accent">
+                  {practiceStats.summary.attempts_7d.toLocaleString()} ({practiceStats.summary.students_7d.toLocaleString()} students)
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {practiceStats.by_subject.length > 0 ? (
+            <div className="flex flex-wrap gap-2">
+              {practiceStats.by_subject.map((s) => (
+                <button
+                  key={s.subject}
+                  onClick={() => setFilter("subject", subject === s.subject ? "" : s.subject)}
+                  className={`rounded-lg border px-2.5 py-1 text-xs transition-colors ${
+                    subject === s.subject
+                      ? "border-accent bg-accent/15 text-accent"
+                      : "border-border bg-surface2 text-white hover:border-accent/50"
+                  }`}
+                  title={`${s.typed_answers} typed / ${s.attempts} total`}
+                >
+                  <span className="font-medium">{s.subject}</span>
+                  <span className="ml-1.5 text-muted">
+                    {s.attempts.toLocaleString()} · {s.students} {s.students === 1 ? "student" : "students"}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-muted">No theory attempts recorded yet.</p>
+          )}
         </div>
       )}
 

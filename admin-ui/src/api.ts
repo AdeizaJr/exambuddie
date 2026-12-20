@@ -21,6 +21,7 @@ import type {
   AuditLogEntry,
   TheoryQuestion,
   TheoryListResponse,
+  TheoryPracticeStats,
 } from "./types";
 
 const BASE = (import.meta.env.VITE_API_URL ?? "") + "/api/admin";
@@ -273,6 +274,10 @@ export interface TheoryFilter {
 
 export async function getTheoryQuestions(filter: TheoryFilter = {}): Promise<TheoryListResponse> {
   return req<TheoryListResponse>("GET", "/theory", undefined, filter as Record<string, string | number | undefined>);
+}
+
+export async function getTheoryStats(): Promise<TheoryPracticeStats> {
+  return req<TheoryPracticeStats>("GET", "/theory/stats");
 }
 
 export async function updateTheoryQuestion(
