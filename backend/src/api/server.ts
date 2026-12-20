@@ -1906,6 +1906,39 @@ export default function createServer(bot: any) {
     });
   });
 
+  // ── GET /api/admin/theory/stats ────────────────────────────────────────────
+  app.get('/api/admin/theory/stats', adminAuth, async (_req: Request, res: Response) => {
+    const [{ rows: summaryRows }, { rows: subjectRows }] = await Promise.all([
+      db.query(
+        `SELECT
+           COUNT(*)::int AS total_attempts,
+           COUNT(DISTINCT user_id)::int AS unique_students,
+           COUNT(*) FILTER (WHERE user_answer IS NOT NULL)::int AS typed_answers,
+           COUNT(*) FILTER (WHERE user_answer IS NULL)::int AS revealed_only,
+           COUNT(*) FILTER (WHERE attempted_at >= NOW() - INTERVAL '7 days')::int AS attempts_7d,
+           COUNT(DISTINCT user_id) FILTER (WHERE attempted_at >= NOW() - INTERVAL '7 days')::int AS students_7d
+         FROM theory_attempts`
+      ),
+      db.query(
+        `SELECT
+           q.subject,
+           COUNT(*)::int AS attempts,
+           COUNT(DISTINCT t.user_id)::int AS students,
+           COUNT(*) FILTER (WHERE t.user_answer IS NOT NULL)::int AS typed_answers
+         FROM theory_attempts t
+         JOIN theory_questions q ON q.id = t.question_id
+         GROUP BY q.subject
+         ORDER BY attempts DESC
+         LIMIT 15`
+      ),
+    ]);
+
+    res.json({
+      summary: summaryRows[0],
+      by_subject: subjectRows,
+    });
+  });
+
   // ── PUT /api/admin/theory/:id ───────────────────────────────────────────────
   app.put('/api/admin/theory/:id', adminAuth, requireNumericId, async (req: Request, res: Response) => {
     const { question_text, worked_solution } = req.body ?? {};

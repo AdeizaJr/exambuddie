@@ -344,3 +344,20 @@ export interface TheoryListResponse extends PaginatedResponse<TheoryQuestion> {
   counts: { total: number; reviewed: number; active: number; missing_answer: number };
   subjects: string[];
 }
+
+export interface TheoryPracticeStats {
+  summary: {
+    total_attempts: number;
+    unique_students: number;
+    typed_answers: number;
+    revealed_only: number;
+    attempts_7d: number;
+    students_7d: number;
+  };
+  by_subject: Array<{
+    subject: string;
+    attempts: number;
+    students: number;
+    typed_answers: number;
+  }>;
+}
