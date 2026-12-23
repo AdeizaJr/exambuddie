@@ -10,7 +10,8 @@
     },
     "qs": "^6.16.0",
     "minimatch": "^11.0.10",
-    "css-what": "^8.1.0"
+    "css-what": "^8.1.0",
+    "parse5": "^8.1.1"
   },
   "scripts": {
     "build": "tsc",
