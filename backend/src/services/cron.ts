@@ -6,9 +6,14 @@ import * as db from '../db';
 import * as redis from './redis';
 import * as payments from './payments';
 import * as outreach from './outreach';
-import { refreshPricing } from './pricing';
 import { deleteAccount } from './accountDeletion';
-import { sendBroadcast, isValidBroadcastTarget } from './broadcast';
+import {
+  sendBroadcast,
+  isValidBroadcastTarget,
+  isValidBroadcastCta,
+  buildBroadcastKeyboard,
+} from './broadcast';
+import { refreshPricing, getPricing } from './pricing';
 import { TRIAL_LABEL } from './trial';
 import * as fmt from '../bot/formatter';
 import { sendQuestionToChat } from '../bot/sendQuestion';
@@ -97,6 +102,20 @@ export default function startCrons(rawBot: any): void {
     }
   }, 15_000);
 
+  // Recover any scheduled broadcasts left in 'sending' state by a crash/redeploy.
+  db.recoverStaleScheduledBroadcasts()
+    .then((ids) => {
+      if (ids.length > 0) {
+        console.warn(`[CRON] Recovered ${ids.length} interrupted scheduled broadcast(s): ${ids.join(', ')}`);
+        return db.createAlert(
+          'cron:scheduled-broadcasts',
+          `Scheduled broadcast(s) #${ids.join(', #')} interrupted by restart/redeploy`,
+          'warning'
+        );
+      }
+    })
+    .catch((e) => console.error('[CRON] Failed to recover stale scheduled broadcasts:', e));
+
   // ── Every minute — dispatch due scheduled admin broadcasts ────────────────
   let scheduledBroadcastRunning = false;
   safeCron('* * * * *', 'scheduled-broadcasts', async () => {
@@ -110,9 +129,10 @@ export default function startCrons(rawBot: any): void {
           if (!isValidBroadcastTarget(job.target)) {
             throw new Error(`Invalid target: ${job.target}`);
           }
+          const cta = isValidBroadcastCta(job.cta) ? job.cta : 'none';
           // Pass rawBot (not the bot_message_log-wrapped bot) because sendBroadcast
           // records delivery in admin_message_log/admin_message_recipients.
-          const result = await sendBroadcast(rawBot, job.message, job.target, job.created_by);
+          const result = await sendBroadcast(rawBot, job.message, job.target, job.created_by, undefined, cta);
           await db.completeScheduledBroadcast(job.id, result);
           console.log(
             `[CRON] Scheduled broadcast #${job.id} (${job.target}) sent: ${result.sent}/${result.total} (${result.failed} failed)`
@@ -128,6 +148,61 @@ export default function startCrons(rawBot: any): void {
       scheduledBroadcastRunning = false;
     }
   });
+
+  // ── Daily 11:15am WAT (10:15am UTC) — Day Pass -> Weekly upsell nudge ─────
+  safeCron(
+    '15 10 * * *',
+    'day-pass-upsell',
+    async () => {
+      const { rows } = await db.query(
+        `SELECT u.id, u.telegram_id, u.first_name
+         FROM users u
+         WHERE u.plan = 'free'
+           AND u.notifications_enabled = TRUE
+           AND u.blocked_at IS NULL
+           AND (u.day_pass_upsell_sent_at IS NULL OR u.day_pass_upsell_sent_at < NOW() - INTERVAL '14 days')
+           AND EXISTS (
+             SELECT 1 FROM subscriptions s
+             WHERE s.user_id = u.id
+               AND s.plan = 'daily'
+               AND s.status = 'expired'
+               AND s.expires_at BETWEEN NOW() - INTERVAL '48 hours' AND NOW() - INTERVAL '12 hours'
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM subscriptions s
+             WHERE s.user_id = u.id AND s.status = 'active' AND s.expires_at > NOW()
+           )`
+      );
+
+      if (rows.length === 0) return;
+
+      const p = getPricing();
+      const replyMarkup = buildBroadcastKeyboard('subscribe_passes');
+      let sent = 0;
+
+      for (const user of rows) {
+        if (!(await outreach.claimBudget(user.telegram_id))) continue;
+        const msg =
+          `⚡ <b>Your Day Pass ended, ${fmt.escHtml(user.first_name)}!</b>\n\n` +
+          `Need more time to practise? Instead of renewing daily, grab the <b>Weekly Plan (₦${p.weekly_ngn.toLocaleString()})</b> for 7 full days of unlimited past questions, CBT mocks, and topic drills — or grab another <b>₦${p.daily_ngn.toLocaleString()} Day Pass</b> anytime 👇`;
+        try {
+          await bot.telegram.sendMessage(user.telegram_id, msg, {
+            parse_mode: 'HTML',
+            ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+          });
+          await db.query(`UPDATE users SET day_pass_upsell_sent_at = NOW() WHERE id = $1`, [user.id]);
+          sent++;
+        } catch (err) {
+          await outreach.refundBudget(user.telegram_id);
+          await outreach.noteSendFailure(user.telegram_id, err);
+        }
+        await new Promise((r) => setTimeout(r, 40));
+      }
+
+      if (sent > 0) console.log(`[CRON] Day Pass -> Weekly upsell sent to ${sent}/${rows.length} users`);
+    },
+    { timezone: 'UTC' } as any
+  );
 
   // ── Every midnight WAT (UTC+1) — reset daily counts ─────────────────────
   safeCron(

@@ -289,11 +289,13 @@ export interface AdminMessage {
 }
 
 export type ScheduledBroadcastStatus = "pending" | "sending" | "sent" | "failed" | "cancelled";
+export type BroadcastCta = "none" | "subscribe_passes" | "subscribe_all";
 
 export interface ScheduledBroadcast {
   id: number;
   message: string;
   target: string;
+  cta: BroadcastCta;
   scheduled_for: string;
   status: ScheduledBroadcastStatus;
   created_by: string;
@@ -303,6 +305,16 @@ export interface ScheduledBroadcast {
   failed: number;
   total: number;
   error: string | null;
+}
+
+export interface BroadcastTemplate {
+  id: number;
+  name: string;
+  message: string;
+  target: string;
+  cta: BroadcastCta;
+  created_by: string;
+  created_at: string;
 }
 
 export interface UserAdminMessage {

@@ -3,7 +3,12 @@ import {
   broadcast,
   getScheduledBroadcasts,
   scheduleBroadcast,
+  updateScheduledBroadcast,
+  sendScheduledBroadcastNow,
   cancelScheduledBroadcast,
+  getBroadcastTemplates,
+  createBroadcastTemplate,
+  deleteBroadcastTemplate,
   getStats,
   searchUsers,
   sendDM,
@@ -11,7 +16,14 @@ import {
   MAX_DM_RECIPIENTS,
 } from "../api";
 import type { BroadcastTarget, UserSearchResult } from "../api";
-import type { Stats, AdminMessage, ScheduledBroadcast, ScheduledBroadcastStatus } from "../types";
+import type {
+  Stats,
+  AdminMessage,
+  ScheduledBroadcast,
+  ScheduledBroadcastStatus,
+  BroadcastTemplate,
+  BroadcastCta,
+} from "../types";
 import Spinner from "../components/Spinner";
 import Modal from "../components/Modal";
 import { useToast } from "../components/ToastContext";
@@ -29,7 +41,74 @@ const TARGETS: TargetOption[] = [
   { value: "neco", label: "NECO Students", description: "Users preparing for NECO" },
   { value: "premium", label: "Premium Users", description: "Paying subscribers only" },
   { value: "free", label: "Free Users", description: "Non-paying users" },
+  { value: "expired_premium", label: "Expired Premium", description: "Free users who previously paid" },
+  { value: "inactive_7d", label: "Inactive (7+ days)", description: "Users who haven't practised in 7+ days" },
+  { value: "no_exam_type", label: "Incomplete Onboarding", description: "Users without an exam type set" },
 ];
+
+const CTA_OPTIONS: { value: BroadcastCta; label: string; description: string }[] = [
+  { value: "none", label: "No Buttons", description: "Plain message only" },
+  {
+    value: "subscribe_passes",
+    label: "Day Pass & Weekly Buttons",
+    description: "Attaches ⚡ 24h Day Pass, 🗓️ Weekly, and 💎 All Plans",
+  },
+  {
+    value: "subscribe_all",
+    label: "Subscribe Button",
+    description: "Attaches 💎 Subscribe / Upgrade to Premium",
+  },
+];
+
+function formatTelegramPreviewHtml(raw: string): string {
+  const escaped = raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+  return escaped
+    .replace(/&lt;(\/?)(b|strong|i|em|code)&gt;/gi, "<$1$2>")
+    .replace(
+      /&lt;a\s+href=(?:&quot;|"|&#39;|')(https?:\/\/[^"'\s&<>]+)(?:&quot;|"|&#39;|')&gt;([\s\S]*?)&lt;\/a&gt;/gi,
+      '<a href="$1" target="_blank" rel="noopener noreferrer" class="text-accent underline">$2</a>'
+    )
+    .replace(/\n/g, "<br />");
+}
+
+function TelegramPreview({ message, cta }: { message: string; cta: BroadcastCta }) {
+  return (
+    <div className="rounded-xl border border-border bg-surface p-4">
+      <div className="rounded-lg bg-surface2 p-3 space-y-3">
+        <p className="text-xs text-muted">ExamBuddie Bot · Telegram</p>
+        <div
+          className="text-sm leading-relaxed text-white break-words"
+          dangerouslySetInnerHTML={{ __html: formatTelegramPreviewHtml(message) }}
+        />
+        {cta === "subscribe_passes" && (
+          <div className="space-y-1.5 pt-1">
+            <div className="grid grid-cols-2 gap-1.5">
+              <div className="rounded border border-border bg-surface px-2 py-1.5 text-center text-xs text-white">
+                ⚡ 24h Day Pass
+              </div>
+              <div className="rounded border border-border bg-surface px-2 py-1.5 text-center text-xs text-white">
+                🗓️ Weekly (7d)
+              </div>
+            </div>
+            <div className="rounded border border-border bg-surface px-2 py-1.5 text-center text-xs text-white">
+              💎 See All Plans
+            </div>
+          </div>
+        )}
+        {cta === "subscribe_all" && (
+          <div className="pt-1">
+            <div className="rounded border border-border bg-surface px-2 py-1.5 text-center text-xs text-white">
+              💎 Subscribe / Upgrade to Premium
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function estimateReach(target: BroadcastTarget, stats: Stats | null): number | null {
   if (!stats) return null;
@@ -396,7 +475,13 @@ function ScheduledBroadcasts({
   const { toast } = useToast();
   const [rows, setRows] = useState<ScheduledBroadcast[]>([]);
   const [loading, setLoading] = useState(true);
-  const [cancellingId, setCancellingId] = useState<number | null>(null);
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [editing, setEditing] = useState<ScheduledBroadcast | null>(null);
+  const [editMessage, setEditMessage] = useState("");
+  const [editTarget, setEditTarget] = useState<BroadcastTarget>("all");
+  const [editCta, setEditCta] = useState<BroadcastCta>("none");
+  const [editWhen, setEditWhen] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -416,8 +501,55 @@ function ScheduledBroadcasts({
     };
   }, [refreshKey]);
 
+  function openEdit(b: ScheduledBroadcast) {
+    setEditing(b);
+    setEditMessage(b.message);
+    setEditTarget((TARGETS.some((t) => t.value === b.target) ? b.target : "all") as BroadcastTarget);
+    setEditCta(b.cta ?? "none");
+    setEditWhen(toLocalDatetimeValue(new Date(b.scheduled_for)));
+  }
+
+  async function handleSaveEdit() {
+    if (!editing || !editMessage.trim()) return;
+    const d = new Date(editWhen);
+    if (Number.isNaN(d.getTime()) || d.getTime() <= Date.now()) {
+      toast("Please choose a future date and time", "error");
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      await updateScheduledBroadcast(editing.id, {
+        message: editMessage.trim(),
+        target: editTarget,
+        cta: editCta,
+        scheduledFor: d.toISOString(),
+      });
+      toast("Scheduled broadcast updated", "success");
+      setEditing(null);
+      onChanged();
+    } catch (e: unknown) {
+      toast(e instanceof Error ? e.message : "Failed to update", "error");
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  async function handleSendNow(id: number) {
+    setBusyId(id);
+    try {
+      const r = await sendScheduledBroadcastNow(id);
+      toast(`Broadcast sent (${r.sent}/${r.total})`, "success");
+      onChanged();
+    } catch (e: unknown) {
+      toast(e instanceof Error ? e.message : "Failed to send now", "error");
+      onChanged();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function handleCancel(id: number) {
-    setCancellingId(id);
+    setBusyId(id);
     try {
       await cancelScheduledBroadcast(id);
       toast("Scheduled broadcast cancelled", "success");
@@ -425,7 +557,7 @@ function ScheduledBroadcasts({
     } catch (e: unknown) {
       toast(e instanceof Error ? e.message : "Failed to cancel", "error");
     } finally {
-      setCancellingId(null);
+      setBusyId(null);
     }
   }
 
@@ -446,10 +578,15 @@ function ScheduledBroadcasts({
         <div className="space-y-2">
           {rows.map((b) => (
             <div key={b.id} className="rounded-lg border border-border bg-surface2 p-3 space-y-2">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                 <span className="rounded border border-accent/30 bg-accent/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-accent">
                   {b.target}
                 </span>
+                {b.cta && b.cta !== "none" && (
+                  <span className="rounded border border-purple-400/30 bg-purple-400/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-purple-300">
+                    {b.cta === "subscribe_passes" ? "CTA: Passes" : "CTA: Subscribe"}
+                  </span>
+                )}
                 <span className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase ${SCHEDULE_STATUS_STYLE[b.status]}`}>
                   {b.status}
                 </span>
@@ -460,13 +597,29 @@ function ScheduledBroadcasts({
                   by {b.created_by}
                 </span>
                 {b.status === "pending" && (
-                  <button
-                    onClick={() => handleCancel(b.id)}
-                    disabled={cancellingId === b.id}
-                    className="rounded border border-red-500/30 bg-red-500/10 px-2.5 py-1 text-xs font-medium text-red-400 transition-colors hover:bg-red-500/20 disabled:opacity-40"
-                  >
-                    {cancellingId === b.id ? "Cancelling..." : "Cancel"}
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => handleSendNow(b.id)}
+                      disabled={busyId === b.id}
+                      className="rounded border border-accent/30 bg-accent/10 px-2.5 py-1 text-xs font-medium text-accent transition-colors hover:bg-accent/20 disabled:opacity-40"
+                    >
+                      {busyId === b.id ? "Working..." : "Send Now"}
+                    </button>
+                    <button
+                      onClick={() => openEdit(b)}
+                      disabled={busyId === b.id}
+                      className="rounded border border-border bg-surface px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-border disabled:opacity-40"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      onClick={() => handleCancel(b.id)}
+                      disabled={busyId === b.id}
+                      className="rounded border border-red-500/30 bg-red-500/10 px-2.5 py-1 text-xs font-medium text-red-400 transition-colors hover:bg-red-500/20 disabled:opacity-40"
+                    >
+                      Cancel
+                    </button>
+                  </div>
                 )}
               </div>
               <pre className="whitespace-pre-wrap font-sans text-xs text-muted line-clamp-3">
@@ -486,6 +639,83 @@ function ScheduledBroadcasts({
           ))}
         </div>
       )}
+
+      {editing && (
+        <Modal title={`Edit Scheduled Broadcast #${editing.id}`} onClose={() => setEditing(null)}>
+          <div className="space-y-4">
+            <div>
+              <label className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-muted">
+                Target
+              </label>
+              <select
+                value={editTarget}
+                onChange={(e) => setEditTarget(e.target.value as BroadcastTarget)}
+                className="w-full rounded-lg border border-border bg-surface2 px-3 py-2 text-sm text-white focus:border-accent focus:outline-none"
+              >
+                {TARGETS.map((t) => (
+                  <option key={t.value} value={t.value}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-muted">
+                CTA Buttons
+              </label>
+              <select
+                value={editCta}
+                onChange={(e) => setEditCta(e.target.value as BroadcastCta)}
+                className="w-full rounded-lg border border-border bg-surface2 px-3 py-2 text-sm text-white focus:border-accent focus:outline-none"
+              >
+                {CTA_OPTIONS.map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-muted">
+                Scheduled For
+              </label>
+              <input
+                type="datetime-local"
+                value={editWhen}
+                min={toLocalDatetimeValue(new Date())}
+                onChange={(e) => setEditWhen(e.target.value)}
+                className="w-full rounded-lg border border-border bg-surface2 px-3 py-2 text-sm text-white focus:border-accent focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-muted">
+                Message
+              </label>
+              <textarea
+                rows={6}
+                value={editMessage}
+                onChange={(e) => setEditMessage(e.target.value)}
+                className="w-full resize-y rounded-lg border border-border bg-surface2 px-3 py-2 text-sm text-white focus:border-accent focus:outline-none"
+              />
+            </div>
+            <div className="flex justify-end gap-3 pt-1">
+              <button
+                onClick={() => setEditing(null)}
+                className="rounded-lg border border-border bg-surface2 px-4 py-2 text-sm text-white transition-colors hover:bg-border"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleSaveEdit}
+                disabled={savingEdit || !editMessage.trim()}
+                className="rounded-lg bg-accent-dark px-4 py-2 text-sm text-white transition-colors hover:bg-accent-deep disabled:opacity-40"
+              >
+                {savingEdit ? "Saving..." : "Save Changes"}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }
@@ -493,6 +723,7 @@ function ScheduledBroadcasts({
 export default function Broadcast() {
   const { toast } = useToast();
   const [target, setTarget] = useState<BroadcastTarget>("all");
+  const [cta, setCta] = useState<BroadcastCta>("none");
   const [message, setMessage] = useState("");
   const [sendMode, setSendMode] = useState<"now" | "schedule">("now");
   const [scheduledFor, setScheduledFor] = useState(() =>
@@ -505,6 +736,9 @@ export default function Broadcast() {
   );
   const [scheduledBanner, setScheduledBanner] = useState<ScheduledBroadcast | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
+  const [templates, setTemplates] = useState<BroadcastTemplate[]>([]);
+  const [templateName, setTemplateName] = useState("");
+  const [savingTemplate, setSavingTemplate] = useState(false);
   const [historyKey, setHistoryKey] = useState(0);
   const [scheduledKey, setScheduledKey] = useState(0);
 
@@ -517,9 +751,48 @@ export default function Broadcast() {
     }
   }, []);
 
+  const loadTemplates = useCallback(async () => {
+    try {
+      setTemplates(await getBroadcastTemplates());
+    } catch {
+      // non-fatal
+    }
+  }, []);
+
   useEffect(() => {
     loadStats();
-  }, [loadStats]);
+    loadTemplates();
+  }, [loadStats, loadTemplates]);
+
+  async function handleSaveTemplate() {
+    if (!templateName.trim() || !message.trim()) return;
+    setSavingTemplate(true);
+    try {
+      await createBroadcastTemplate({
+        name: templateName.trim(),
+        message: message.trim(),
+        target,
+        cta,
+      });
+      setTemplateName("");
+      toast("Template saved", "success");
+      loadTemplates();
+    } catch (e: unknown) {
+      toast(e instanceof Error ? e.message : "Failed to save template", "error");
+    } finally {
+      setSavingTemplate(false);
+    }
+  }
+
+  async function handleDeleteTemplate(id: number) {
+    try {
+      await deleteBroadcastTemplate(id);
+      toast("Template deleted", "success");
+      loadTemplates();
+    } catch (e: unknown) {
+      toast(e instanceof Error ? e.message : "Failed to delete template", "error");
+    }
+  }
 
   const reach = estimateReach(target, stats);
   const scheduledDate = scheduledFor ? new Date(scheduledFor) : null;
@@ -538,13 +811,13 @@ export default function Broadcast() {
           toast("Please choose a future date and time", "error");
           return;
         }
-        const created = await scheduleBroadcast(message, target, scheduledDate.toISOString());
+        const created = await scheduleBroadcast(message, target, scheduledDate.toISOString(), cta);
         setScheduledBanner(created);
         setResult(null);
         setMessage("");
         setScheduledKey((k) => k + 1);
       } else {
-        const r = await broadcast(message, target);
+        const r = await broadcast(message, target, cta);
         setResult(r);
         setScheduledBanner(null);
         setMessage("");
@@ -644,6 +917,89 @@ export default function Broadcast() {
         </div>
       </div>
 
+      {/* Saved Templates */}
+      <div className="rounded-xl border border-border bg-surface p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <label className="text-xs font-medium uppercase tracking-wider text-muted">
+            Saved Templates
+          </label>
+          <span className="text-xs text-muted">{templates.length} saved</span>
+        </div>
+        {templates.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {templates.map((tpl) => (
+              <div
+                key={tpl.id}
+                className="flex items-center gap-1 rounded-lg border border-border bg-surface2 px-2.5 py-1 text-xs"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMessage(tpl.message);
+                    if (TARGETS.some((t) => t.value === tpl.target)) {
+                      setTarget(tpl.target as BroadcastTarget);
+                    }
+                    setCta(tpl.cta ?? "none");
+                  }}
+                  className="font-medium text-white hover:text-accent"
+                >
+                  {tpl.name}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteTemplate(tpl.id)}
+                  className="ml-1 text-muted hover:text-red-400"
+                  aria-label={`Delete ${tpl.name}`}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="flex gap-2">
+          <input
+            type="text"
+            value={templateName}
+            onChange={(e) => setTemplateName(e.target.value)}
+            placeholder="Template name (e.g. Daily & Weekly Prices)"
+            className="flex-1 rounded-lg border border-border bg-bg px-3 py-1.5 text-xs text-white placeholder-muted focus:border-accent focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={handleSaveTemplate}
+            disabled={!templateName.trim() || !message.trim() || savingTemplate}
+            className="rounded-lg border border-border bg-surface2 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-border disabled:opacity-40"
+          >
+            {savingTemplate ? "Saving..." : "Save Draft"}
+          </button>
+        </div>
+      </div>
+
+      {/* CTA Buttons */}
+      <div>
+        <label className="mb-2 block text-xs font-medium uppercase tracking-wider text-muted">
+          Action Buttons (Optional)
+        </label>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          {CTA_OPTIONS.map((c) => (
+            <button
+              key={c.value}
+              type="button"
+              onClick={() => setCta(c.value)}
+              className={`rounded-lg border p-2.5 text-left transition-colors ${
+                cta === c.value
+                  ? "border-accent bg-accent/10"
+                  : "border-border bg-surface hover:border-muted"
+              }`}
+            >
+              <p className="text-xs font-medium text-white">{c.label}</p>
+              <p className="mt-0.5 text-[11px] text-muted">{c.description}</p>
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* Message */}
       <div>
         <label className="mb-2 block text-xs font-medium uppercase tracking-wider text-muted">
@@ -663,16 +1019,9 @@ export default function Broadcast() {
       {message && (
         <div>
           <label className="mb-2 block text-xs font-medium uppercase tracking-wider text-muted">
-            Preview
+            Telegram Preview
           </label>
-          <div className="rounded-xl border border-border bg-surface p-4">
-            <div className="rounded-lg bg-surface2 p-3">
-              <p className="mb-2 text-xs text-muted">ExamBuddie Bot · Telegram</p>
-              <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-white">
-                {message}
-              </pre>
-            </div>
-          </div>
+          <TelegramPreview message={message} cta={cta} />
         </div>
       )}
 
