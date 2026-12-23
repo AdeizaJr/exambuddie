@@ -1,7 +1,17 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
-import { broadcast, getStats, searchUsers, sendDM, getMessageHistory, MAX_DM_RECIPIENTS } from "../api";
+import {
+  broadcast,
+  getScheduledBroadcasts,
+  scheduleBroadcast,
+  cancelScheduledBroadcast,
+  getStats,
+  searchUsers,
+  sendDM,
+  getMessageHistory,
+  MAX_DM_RECIPIENTS,
+} from "../api";
 import type { BroadcastTarget, UserSearchResult } from "../api";
-import type { Stats, AdminMessage } from "../types";
+import type { Stats, AdminMessage, ScheduledBroadcast, ScheduledBroadcastStatus } from "../types";
 import Spinner from "../components/Spinner";
 import Modal from "../components/Modal";
 import { useToast } from "../components/ToastContext";
@@ -363,17 +373,140 @@ function MessageHistory({ refreshKey }: { refreshKey: number }) {
   );
 }
 
+function toLocalDatetimeValue(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+const SCHEDULE_STATUS_STYLE: Record<ScheduledBroadcastStatus, string> = {
+  pending: "border-amber-500/30 bg-amber-500/10 text-amber-300",
+  sending: "border-sky-500/30 bg-sky-500/10 text-sky-300",
+  sent: "border-success/30 bg-success/10 text-success",
+  failed: "border-red-500/30 bg-red-500/10 text-red-400",
+  cancelled: "border-border bg-surface text-muted",
+};
+
+function ScheduledBroadcasts({
+  refreshKey,
+  onChanged,
+}: {
+  refreshKey: number;
+  onChanged: () => void;
+}) {
+  const { toast } = useToast();
+  const [rows, setRows] = useState<ScheduledBroadcast[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [cancellingId, setCancellingId] = useState<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    getScheduledBroadcasts()
+      .then((data) => {
+        if (active) setRows(data);
+      })
+      .catch(() => {
+        if (active) setRows([]);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [refreshKey]);
+
+  async function handleCancel(id: number) {
+    setCancellingId(id);
+    try {
+      await cancelScheduledBroadcast(id);
+      toast("Scheduled broadcast cancelled", "success");
+      onChanged();
+    } catch (e: unknown) {
+      toast(e instanceof Error ? e.message : "Failed to cancel", "error");
+    } finally {
+      setCancellingId(null);
+    }
+  }
+
+  return (
+    <div className="rounded-xl border border-border bg-surface p-5 space-y-4">
+      <div>
+        <h2 className="font-medium text-white">Scheduled Broadcasts</h2>
+        <p className="text-xs text-muted mt-0.5">
+          Queued broadcasts are dispatched automatically within ~1 minute of their scheduled time
+        </p>
+      </div>
+
+      {loading ? (
+        <div className="py-6 text-center"><Spinner size="sm" /></div>
+      ) : !rows.length ? (
+        <p className="py-2 text-xs text-muted">No scheduled broadcasts yet.</p>
+      ) : (
+        <div className="space-y-2">
+          {rows.map((b) => (
+            <div key={b.id} className="rounded-lg border border-border bg-surface2 p-3 space-y-2">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="rounded border border-accent/30 bg-accent/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-accent">
+                  {b.target}
+                </span>
+                <span className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase ${SCHEDULE_STATUS_STYLE[b.status]}`}>
+                  {b.status}
+                </span>
+                <span className="text-xs text-white">
+                  For {new Date(b.scheduled_for).toLocaleString()}
+                </span>
+                <span className="ml-auto text-xs text-muted">
+                  by {b.created_by}
+                </span>
+                {b.status === "pending" && (
+                  <button
+                    onClick={() => handleCancel(b.id)}
+                    disabled={cancellingId === b.id}
+                    className="rounded border border-red-500/30 bg-red-500/10 px-2.5 py-1 text-xs font-medium text-red-400 transition-colors hover:bg-red-500/20 disabled:opacity-40"
+                  >
+                    {cancellingId === b.id ? "Cancelling..." : "Cancel"}
+                  </button>
+                )}
+              </div>
+              <pre className="whitespace-pre-wrap font-sans text-xs text-muted line-clamp-3">
+                {b.message}
+              </pre>
+              {b.status === "sent" && (
+                <p className="text-xs text-muted">
+                  Sent: <strong className="text-success">{b.sent}</strong> · Failed:{" "}
+                  <strong className={b.failed ? "text-red-400" : "text-muted"}>{b.failed}</strong> · Total:{" "}
+                  <strong className="text-white">{b.total}</strong>
+                </p>
+              )}
+              {b.status === "failed" && b.error && (
+                <p className="text-xs text-red-400">Error: {b.error}</p>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function Broadcast() {
   const { toast } = useToast();
   const [target, setTarget] = useState<BroadcastTarget>("all");
   const [message, setMessage] = useState("");
+  const [sendMode, setSendMode] = useState<"now" | "schedule">("now");
+  const [scheduledFor, setScheduledFor] = useState(() =>
+    toLocalDatetimeValue(new Date(Date.now() + 30 * 60 * 1000))
+  );
   const [sending, setSending] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [result, setResult] = useState<{ sent: number; failed: number; total: number } | null>(
     null
   );
+  const [scheduledBanner, setScheduledBanner] = useState<ScheduledBroadcast | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
   const [historyKey, setHistoryKey] = useState(0);
+  const [scheduledKey, setScheduledKey] = useState(0);
 
   const loadStats = useCallback(async () => {
     try {
@@ -389,15 +522,34 @@ export default function Broadcast() {
   }, [loadStats]);
 
   const reach = estimateReach(target, stats);
+  const scheduledDate = scheduledFor ? new Date(scheduledFor) : null;
+  const isScheduleValid =
+    sendMode === "now" ||
+    (scheduledDate !== null &&
+      !Number.isNaN(scheduledDate.getTime()) &&
+      scheduledDate.getTime() > Date.now());
 
   async function handleSend() {
     setSending(true);
     setShowConfirm(false);
     try {
-      const r = await broadcast(message, target);
-      setResult(r);
-      setMessage("");
-      setHistoryKey((k) => k + 1);
+      if (sendMode === "schedule") {
+        if (!scheduledDate || Number.isNaN(scheduledDate.getTime()) || scheduledDate.getTime() <= Date.now()) {
+          toast("Please choose a future date and time", "error");
+          return;
+        }
+        const created = await scheduleBroadcast(message, target, scheduledDate.toISOString());
+        setScheduledBanner(created);
+        setResult(null);
+        setMessage("");
+        setScheduledKey((k) => k + 1);
+      } else {
+        const r = await broadcast(message, target);
+        setResult(r);
+        setScheduledBanner(null);
+        setMessage("");
+        setHistoryKey((k) => k + 1);
+      }
     } catch (e: unknown) {
       toast(e instanceof Error ? e.message : "Broadcast failed", "error");
     } finally {
@@ -432,6 +584,22 @@ export default function Broadcast() {
           </div>
           <button
             onClick={() => setResult(null)}
+            className="mt-3 text-xs text-muted transition-colors hover:text-white"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {scheduledBanner && (
+        <div className="rounded-xl border border-success/30 bg-success/10 p-4">
+          <p className="text-sm font-medium text-success">Broadcast scheduled</p>
+          <p className="mt-1 text-xs text-muted">
+            Queued for <strong className="text-white">{new Date(scheduledBanner.scheduled_for).toLocaleString()}</strong>{" "}
+            ({TARGETS.find((t) => t.value === scheduledBanner.target)?.label ?? scheduledBanner.target})
+          </p>
+          <button
+            onClick={() => setScheduledBanner(null)}
             className="mt-3 text-xs text-muted transition-colors hover:text-white"
           >
             Dismiss
@@ -508,30 +676,83 @@ export default function Broadcast() {
         </div>
       )}
 
+      {/* Delivery timing */}
+      <div>
+        <label className="mb-2 block text-xs font-medium uppercase tracking-wider text-muted">
+          Delivery Timing
+        </label>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setSendMode("now")}
+            className={`rounded-lg border px-3 py-2.5 text-sm font-medium transition-colors ${
+              sendMode === "now"
+                ? "border-accent bg-accent/10 text-white"
+                : "border-border bg-surface text-muted hover:border-muted hover:text-white"
+            }`}
+          >
+            Send Now
+          </button>
+          <button
+            type="button"
+            onClick={() => setSendMode("schedule")}
+            className={`rounded-lg border px-3 py-2.5 text-sm font-medium transition-colors ${
+              sendMode === "schedule"
+                ? "border-accent bg-accent/10 text-white"
+                : "border-border bg-surface text-muted hover:border-muted hover:text-white"
+            }`}
+          >
+            Schedule for Later
+          </button>
+        </div>
+        {sendMode === "schedule" && (
+          <div className="mt-3 space-y-1.5">
+            <input
+              type="datetime-local"
+              value={scheduledFor}
+              min={toLocalDatetimeValue(new Date())}
+              onChange={(e) => setScheduledFor(e.target.value)}
+              className="w-full rounded-lg border border-border bg-surface px-3 py-2.5 text-sm text-white focus:border-accent focus:outline-none"
+            />
+            {!isScheduleValid && (
+              <p className="text-xs text-red-400">Please choose a date and time in the future.</p>
+            )}
+          </div>
+        )}
+      </div>
+
       <button
         onClick={() => setShowConfirm(true)}
-        disabled={!message.trim() || sending}
+        disabled={!message.trim() || sending || !isScheduleValid}
         className="flex w-full items-center justify-center gap-2 rounded-lg bg-accent-dark py-3 font-medium text-white transition-colors hover:bg-accent-deep disabled:cursor-not-allowed disabled:opacity-40"
       >
         {sending ? (
           <>
             <Spinner size="sm" />
-            Sending...
+            {sendMode === "schedule" ? "Scheduling..." : "Sending..."}
           </>
+        ) : sendMode === "schedule" ? (
+          "Schedule Broadcast"
         ) : (
           "Send Broadcast"
         )}
       </button>
 
       {showConfirm && (
-        <Modal title="Confirm Broadcast" onClose={() => setShowConfirm(false)}>
+        <Modal title={sendMode === "schedule" ? "Confirm Scheduled Broadcast" : "Confirm Broadcast"} onClose={() => setShowConfirm(false)}>
           <div className="space-y-4">
             <p className="text-sm text-white">
-              You are about to send a message to{" "}
+              {sendMode === "schedule" ? "You are about to schedule a message for " : "You are about to send a message to "}
               <strong className="text-accent">
                 {reach !== null ? `~${reach.toLocaleString()}` : "all matching"}
               </strong>{" "}
-              users ({TARGETS.find((t) => t.value === target)?.label}).
+              users ({TARGETS.find((t) => t.value === target)?.label})
+              {sendMode === "schedule" && scheduledDate ? (
+                <>
+                  {" "}at <strong className="text-white">{scheduledDate.toLocaleString()}</strong>
+                </>
+              ) : null}
+              .
             </p>
             <div className="rounded-lg border border-border bg-surface2 p-3">
               <pre className="whitespace-pre-wrap text-sm text-muted">
@@ -555,7 +776,7 @@ export default function Broadcast() {
                 onClick={handleSend}
                 className="flex items-center gap-2 rounded-lg bg-accent-dark px-4 py-2 text-sm text-white transition-colors hover:bg-accent-deep"
               >
-                Yes, Send Now
+                {sendMode === "schedule" ? "Yes, Schedule" : "Yes, Send Now"}
               </button>
             </div>
           </div>
@@ -568,6 +789,16 @@ export default function Broadcast() {
         <div className="w-full shrink-0 lg:w-80 lg:sticky lg:top-6">
           <DirectMessage onSent={() => setHistoryKey((k) => k + 1)} />
         </div>
+      </div>
+
+      <div className="mt-6">
+        <ScheduledBroadcasts
+          refreshKey={scheduledKey}
+          onChanged={() => {
+            setScheduledKey((k) => k + 1);
+            setHistoryKey((k) => k + 1);
+          }}
+        />
       </div>
 
       <div className="mt-6">

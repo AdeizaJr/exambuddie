@@ -288,6 +288,23 @@ export interface AdminMessage {
   recipients: AdminMessageRecipient[] | null;
 }
 
+export type ScheduledBroadcastStatus = "pending" | "sending" | "sent" | "failed" | "cancelled";
+
+export interface ScheduledBroadcast {
+  id: number;
+  message: string;
+  target: string;
+  scheduled_for: string;
+  status: ScheduledBroadcastStatus;
+  created_by: string;
+  created_at: string;
+  sent_at: string | null;
+  sent: number;
+  failed: number;
+  total: number;
+  error: string | null;
+}
+
 export interface UserAdminMessage {
   id: number;
   kind: "broadcast" | "dm" | "auto";

@@ -17,6 +17,7 @@ import miniappRouter from './miniapp';
 import { catchAsyncErrors, apiErrorHandler } from './asyncErrors';
 import { comparePassword, DUMMY_PASSWORD_HASH, hashPassword, signToken, verifyToken } from '../services/auth';
 import { getPricing, updatePricing, getPricingHistory, PricingSettings } from '../services/pricing';
+import { sendBroadcast, isValidBroadcastTarget, VALID_BROADCAST_TARGETS } from '../services/broadcast';
 
 // process.cwd() is always backend/ (npm always cwd's into the package.json directory),
 // unlike __dirname-relative math which differs between ts-node (src/api) and the
@@ -1603,51 +1604,86 @@ export default function createServer(bot: any) {
   // ── POST /api/admin/broadcast ───────────────────────────────────────────────
   app.post('/api/admin/broadcast', adminAuth, async (req: Request, res: Response) => {
     const { message, target } = req.body;
-    if (!message || !target) {
+    if (!message || typeof message !== 'string' || !message.trim() || !target) {
       return res.status(400).json({ error: 'message and target are required' });
     }
 
-    const validTargets = ['all', 'waec', 'jamb', 'neco', 'premium', 'free'];
-    if (!validTargets.includes(target)) {
-      return res.status(400).json({ error: `target must be one of: ${validTargets.join(', ')}` });
-    }
-
-    let whereClause = 'WHERE notifications_enabled = true AND blocked_at IS NULL';
-    if (target === 'waec') whereClause += ` AND exam_type = 'WAEC'`;
-    else if (target === 'jamb') whereClause += ` AND exam_type = 'JAMB'`;
-    else if (target === 'neco') whereClause += ` AND exam_type = 'NECO'`;
-    else if (target === 'premium') whereClause += ` AND plan = 'premium'`;
-    else if (target === 'free') whereClause += ` AND plan = 'free'`;
-
-    const { rows: users } = await db.query(`SELECT telegram_id FROM users ${whereClause}`);
-
-    let sent = 0;
-    let failed = 0;
-    const total = users.length;
-    const results: db.AdminMessageResult[] = [];
-
-    for (const user of users) {
-      try {
-        await bot.telegram.sendMessage(user.telegram_id, message, {
-          parse_mode: 'HTML',
-        });
-        sent++;
-        results.push({ telegram_id: user.telegram_id, ok: true });
-      } catch (err: any) {
-        console.error(`[Broadcast] Failed to send to ${user.telegram_id}:`, err.message);
-        await outreach.noteSendFailure(user.telegram_id, err);
-        failed++;
-        results.push({ telegram_id: user.telegram_id, ok: false, error: err.message });
-      }
-      // Rate limit: 50ms delay between sends
-      await new Promise((resolve) => setTimeout(resolve, 50));
+    if (!isValidBroadcastTarget(target)) {
+      return res.status(400).json({ error: `target must be one of: ${VALID_BROADCAST_TARGETS.join(', ')}` });
     }
 
     const admin = (req as any).admin.username;
-    await db.logAdminMessage('broadcast', message, admin, results, target).catch((err) => console.error('[Broadcast] Failed to log message:', err.message));
-    await db.logAudit(admin, 'broadcast.send', { details: { target, sent, failed, total }, ip: req.ip }).catch(() => {});
+    const result = await sendBroadcast(bot, message.trim(), target, admin, req.ip);
+    res.json(result);
+  });
 
-    res.json({ sent, failed, total });
+  // ── GET /api/admin/broadcast/scheduled ─────────────────────────────────────
+  app.get('/api/admin/broadcast/scheduled', adminAuth, async (_req: Request, res: Response) => {
+    const scheduled = await db.getScheduledBroadcasts(50);
+    res.json({ data: scheduled });
+  });
+
+  // ── POST /api/admin/broadcast/scheduled ────────────────────────────────────
+  app.post('/api/admin/broadcast/scheduled', adminAuth, async (req: Request, res: Response) => {
+    const { message, target, scheduledFor } = req.body;
+    if (!message || typeof message !== 'string' || !message.trim() || !target || !scheduledFor) {
+      return res.status(400).json({ error: 'message, target, and scheduledFor are required' });
+    }
+
+    if (!isValidBroadcastTarget(target)) {
+      return res.status(400).json({ error: `target must be one of: ${VALID_BROADCAST_TARGETS.join(', ')}` });
+    }
+
+    const scheduledDate = new Date(scheduledFor);
+    if (Number.isNaN(scheduledDate.getTime())) {
+      return res.status(400).json({ error: 'scheduledFor must be a valid date/time' });
+    }
+    if (scheduledDate.getTime() <= Date.now()) {
+      return res.status(400).json({ error: 'scheduledFor must be in the future' });
+    }
+
+    const admin = (req as any).admin.username;
+    const created = await db.createScheduledBroadcast({
+      message: message.trim(),
+      target,
+      scheduledFor: scheduledDate,
+      createdBy: admin,
+    });
+    await db
+      .logAudit(admin, 'broadcast.schedule', {
+        details: { id: created.id, target, scheduledFor: created.scheduled_for },
+        ip: req.ip,
+      })
+      .catch(() => {});
+
+    res.status(201).json(created);
+  });
+
+  // ── DELETE /api/admin/broadcast/scheduled/:id ──────────────────────────────
+  app.delete('/api/admin/broadcast/scheduled/:id', adminAuth, async (req: Request, res: Response) => {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid scheduled broadcast id' });
+    }
+
+    const cancelled = await db.cancelScheduledBroadcast(id);
+    if (!cancelled) {
+      const existing = await db.getScheduledBroadcastById(id);
+      if (!existing) {
+        return res.status(404).json({ error: 'Scheduled broadcast not found' });
+      }
+      return res.status(409).json({ error: `Cannot cancel broadcast with status '${existing.status}'` });
+    }
+
+    const admin = (req as any).admin.username;
+    await db
+      .logAudit(admin, 'broadcast.cancel', {
+        details: { id: cancelled.id, target: cancelled.target },
+        ip: req.ip,
+      })
+      .catch(() => {});
+
+    res.json({ ok: true, broadcast: cancelled });
   });
 
   // ── GET /api/admin/messages ────────────────────────────────────────────────

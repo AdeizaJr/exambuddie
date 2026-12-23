@@ -2604,3 +2604,104 @@ export async function logTheoryAttempt(userId: number, questionId: number, answe
     [userId, questionId, answer]
   );
 }
+
+// ── Scheduled admin broadcasts ────────────────────────────────────────────────
+
+export interface ScheduledBroadcast {
+  id: number;
+  message: string;
+  target: string;
+  scheduled_for: string;
+  status: 'pending' | 'sending' | 'sent' | 'failed' | 'cancelled';
+  created_by: string;
+  created_at: string;
+  sent_at: string | null;
+  sent: number;
+  failed: number;
+  total: number;
+  error: string | null;
+}
+
+export async function createScheduledBroadcast(opts: {
+  message: string;
+  target: string;
+  scheduledFor: Date;
+  createdBy: string;
+}): Promise<ScheduledBroadcast> {
+  const { rows } = await pool.query<ScheduledBroadcast>(
+    `INSERT INTO scheduled_broadcasts (message, target, scheduled_for, created_by)
+     VALUES ($1, $2, $3, $4)
+     RETURNING *`,
+    [opts.message, opts.target, opts.scheduledFor.toISOString(), opts.createdBy]
+  );
+  return rows[0];
+}
+
+export async function getScheduledBroadcasts(limit = 50): Promise<ScheduledBroadcast[]> {
+  const { rows } = await pool.query<ScheduledBroadcast>(
+    `SELECT * FROM scheduled_broadcasts
+     ORDER BY
+       CASE WHEN status IN ('pending', 'sending') THEN 0 ELSE 1 END ASC,
+       CASE WHEN status IN ('pending', 'sending') THEN scheduled_for END ASC,
+       created_at DESC
+     LIMIT $1`,
+    [limit]
+  );
+  return rows;
+}
+
+export async function getScheduledBroadcastById(id: number): Promise<ScheduledBroadcast | null> {
+  const { rows } = await pool.query<ScheduledBroadcast>(
+    `SELECT * FROM scheduled_broadcasts WHERE id = $1`,
+    [id]
+  );
+  return rows[0] || null;
+}
+
+export async function cancelScheduledBroadcast(id: number): Promise<ScheduledBroadcast | null> {
+  const { rows } = await pool.query<ScheduledBroadcast>(
+    `UPDATE scheduled_broadcasts
+     SET status = 'cancelled'
+     WHERE id = $1 AND status = 'pending'
+     RETURNING *`,
+    [id]
+  );
+  return rows[0] || null;
+}
+
+export async function claimNextDueScheduledBroadcast(): Promise<ScheduledBroadcast | null> {
+  const { rows } = await pool.query<ScheduledBroadcast>(
+    `UPDATE scheduled_broadcasts
+     SET status = 'sending'
+     WHERE id = (
+       SELECT id FROM scheduled_broadcasts
+       WHERE status = 'pending' AND scheduled_for <= NOW()
+       ORDER BY scheduled_for ASC
+       LIMIT 1
+       FOR UPDATE SKIP LOCKED
+     )
+     RETURNING *`
+  );
+  return rows[0] || null;
+}
+
+export async function completeScheduledBroadcast(
+  id: number,
+  result: { sent: number; failed: number; total: number }
+): Promise<void> {
+  await pool.query(
+    `UPDATE scheduled_broadcasts
+     SET status = 'sent', sent_at = NOW(), sent = $2, failed = $3, total = $4
+     WHERE id = $1`,
+    [id, result.sent, result.failed, result.total]
+  );
+}
+
+export async function failScheduledBroadcast(id: number, error: string): Promise<void> {
+  await pool.query(
+    `UPDATE scheduled_broadcasts
+     SET status = 'failed', sent_at = NOW(), error = $2
+     WHERE id = $1`,
+    [id, error]
+  );
+}

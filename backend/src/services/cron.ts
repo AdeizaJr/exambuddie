@@ -8,6 +8,7 @@ import * as payments from './payments';
 import * as outreach from './outreach';
 import { refreshPricing } from './pricing';
 import { deleteAccount } from './accountDeletion';
+import { sendBroadcast, isValidBroadcastTarget } from './broadcast';
 import { TRIAL_LABEL } from './trial';
 import * as fmt from '../bot/formatter';
 import { sendQuestionToChat } from '../bot/sendQuestion';
@@ -95,6 +96,38 @@ export default function startCrons(rawBot: any): void {
       challengeTickRunning = false;
     }
   }, 15_000);
+
+  // ── Every minute — dispatch due scheduled admin broadcasts ────────────────
+  let scheduledBroadcastRunning = false;
+  safeCron('* * * * *', 'scheduled-broadcasts', async () => {
+    if (scheduledBroadcastRunning) return;
+    scheduledBroadcastRunning = true;
+    try {
+      while (true) {
+        const job = await db.claimNextDueScheduledBroadcast();
+        if (!job) break;
+        try {
+          if (!isValidBroadcastTarget(job.target)) {
+            throw new Error(`Invalid target: ${job.target}`);
+          }
+          // Pass rawBot (not the bot_message_log-wrapped bot) because sendBroadcast
+          // records delivery in admin_message_log/admin_message_recipients.
+          const result = await sendBroadcast(rawBot, job.message, job.target, job.created_by);
+          await db.completeScheduledBroadcast(job.id, result);
+          console.log(
+            `[CRON] Scheduled broadcast #${job.id} (${job.target}) sent: ${result.sent}/${result.total} (${result.failed} failed)`
+          );
+        } catch (err: any) {
+          const msg = err?.message || String(err);
+          console.error(`[CRON] Scheduled broadcast #${job.id} failed:`, err);
+          await db.failScheduledBroadcast(job.id, msg).catch(() => {});
+          await db.createAlert('cron:scheduled-broadcasts', `Broadcast #${job.id} failed: ${msg}`, 'warning').catch(() => {});
+        }
+      }
+    } finally {
+      scheduledBroadcastRunning = false;
+    }
+  });
 
   // ── Every midnight WAT (UTC+1) — reset daily counts ─────────────────────
   safeCron(
