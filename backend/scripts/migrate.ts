@@ -696,6 +696,21 @@ const migrations = [
     error TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS idx_scheduled_broadcasts_due ON scheduled_broadcasts(status, scheduled_for)`,
+  `ALTER TABLE scheduled_broadcasts ADD COLUMN IF NOT EXISTS cta VARCHAR(30) NOT NULL DEFAULT 'none'`,
+
+  // ── Saved broadcast templates (2026-12-23) ────────────────────────────────
+  `CREATE TABLE IF NOT EXISTS broadcast_templates (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(80) NOT NULL,
+    message TEXT NOT NULL,
+    target VARCHAR(20) NOT NULL DEFAULT 'all',
+    cta VARCHAR(30) NOT NULL DEFAULT 'none',
+    created_by VARCHAR(100) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+
+  // ── Day Pass -> Weekly upsell nudge (2026-12-23) ──────────────────────────
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS day_pass_upsell_sent_at TIMESTAMPTZ DEFAULT NULL`,
 ];
 
 async function migrate(): Promise<void> {

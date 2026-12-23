@@ -17,7 +17,13 @@ import miniappRouter from './miniapp';
 import { catchAsyncErrors, apiErrorHandler } from './asyncErrors';
 import { comparePassword, DUMMY_PASSWORD_HASH, hashPassword, signToken, verifyToken } from '../services/auth';
 import { getPricing, updatePricing, getPricingHistory, PricingSettings } from '../services/pricing';
-import { sendBroadcast, isValidBroadcastTarget, VALID_BROADCAST_TARGETS } from '../services/broadcast';
+import {
+  sendBroadcast,
+  isValidBroadcastTarget,
+  isValidBroadcastCta,
+  VALID_BROADCAST_TARGETS,
+  VALID_BROADCAST_CTAS,
+} from '../services/broadcast';
 
 // process.cwd() is always backend/ (npm always cwd's into the package.json directory),
 // unlike __dirname-relative math which differs between ts-node (src/api) and the
@@ -1603,7 +1609,7 @@ export default function createServer(bot: any) {
 
   // ── POST /api/admin/broadcast ───────────────────────────────────────────────
   app.post('/api/admin/broadcast', adminAuth, async (req: Request, res: Response) => {
-    const { message, target } = req.body;
+    const { message, target, cta = 'none' } = req.body;
     if (!message || typeof message !== 'string' || !message.trim() || !target) {
       return res.status(400).json({ error: 'message and target are required' });
     }
@@ -1611,9 +1617,12 @@ export default function createServer(bot: any) {
     if (!isValidBroadcastTarget(target)) {
       return res.status(400).json({ error: `target must be one of: ${VALID_BROADCAST_TARGETS.join(', ')}` });
     }
+    if (!isValidBroadcastCta(cta)) {
+      return res.status(400).json({ error: `cta must be one of: ${VALID_BROADCAST_CTAS.join(', ')}` });
+    }
 
     const admin = (req as any).admin.username;
-    const result = await sendBroadcast(bot, message.trim(), target, admin, req.ip);
+    const result = await sendBroadcast(bot, message.trim(), target, admin, req.ip, cta);
     res.json(result);
   });
 
@@ -1625,13 +1634,16 @@ export default function createServer(bot: any) {
 
   // ── POST /api/admin/broadcast/scheduled ────────────────────────────────────
   app.post('/api/admin/broadcast/scheduled', adminAuth, async (req: Request, res: Response) => {
-    const { message, target, scheduledFor } = req.body;
+    const { message, target, cta = 'none', scheduledFor } = req.body;
     if (!message || typeof message !== 'string' || !message.trim() || !target || !scheduledFor) {
       return res.status(400).json({ error: 'message, target, and scheduledFor are required' });
     }
 
     if (!isValidBroadcastTarget(target)) {
       return res.status(400).json({ error: `target must be one of: ${VALID_BROADCAST_TARGETS.join(', ')}` });
+    }
+    if (!isValidBroadcastCta(cta)) {
+      return res.status(400).json({ error: `cta must be one of: ${VALID_BROADCAST_CTAS.join(', ')}` });
     }
 
     const scheduledDate = new Date(scheduledFor);
@@ -1646,17 +1658,94 @@ export default function createServer(bot: any) {
     const created = await db.createScheduledBroadcast({
       message: message.trim(),
       target,
+      cta,
       scheduledFor: scheduledDate,
       createdBy: admin,
     });
     await db
       .logAudit(admin, 'broadcast.schedule', {
-        details: { id: created.id, target, scheduledFor: created.scheduled_for },
+        details: { id: created.id, target, cta, scheduledFor: created.scheduled_for },
         ip: req.ip,
       })
       .catch(() => {});
 
     res.status(201).json(created);
+  });
+
+  // ── PATCH /api/admin/broadcast/scheduled/:id ───────────────────────────────
+  app.patch('/api/admin/broadcast/scheduled/:id', adminAuth, async (req: Request, res: Response) => {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid scheduled broadcast id' });
+    }
+
+    const { message, target, cta = 'none', scheduledFor } = req.body;
+    if (!message || typeof message !== 'string' || !message.trim() || !target || !scheduledFor) {
+      return res.status(400).json({ error: 'message, target, and scheduledFor are required' });
+    }
+    if (!isValidBroadcastTarget(target)) {
+      return res.status(400).json({ error: `target must be one of: ${VALID_BROADCAST_TARGETS.join(', ')}` });
+    }
+    if (!isValidBroadcastCta(cta)) {
+      return res.status(400).json({ error: `cta must be one of: ${VALID_BROADCAST_CTAS.join(', ')}` });
+    }
+
+    const scheduledDate = new Date(scheduledFor);
+    if (Number.isNaN(scheduledDate.getTime()) || scheduledDate.getTime() <= Date.now()) {
+      return res.status(400).json({ error: 'scheduledFor must be a valid future date/time' });
+    }
+
+    const updated = await db.updateScheduledBroadcast(id, {
+      message: message.trim(),
+      target,
+      cta,
+      scheduledFor: scheduledDate,
+    });
+    if (!updated) {
+      const existing = await db.getScheduledBroadcastById(id);
+      if (!existing) return res.status(404).json({ error: 'Scheduled broadcast not found' });
+      return res.status(409).json({ error: `Cannot edit broadcast with status '${existing.status}'` });
+    }
+
+    const admin = (req as any).admin.username;
+    await db
+      .logAudit(admin, 'broadcast.schedule.edit', {
+        details: { id: updated.id, target, cta, scheduledFor: updated.scheduled_for },
+        ip: req.ip,
+      })
+      .catch(() => {});
+
+    res.json(updated);
+  });
+
+  // ── POST /api/admin/broadcast/scheduled/:id/send-now ───────────────────────
+  app.post('/api/admin/broadcast/scheduled/:id/send-now', adminAuth, async (req: Request, res: Response) => {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid scheduled broadcast id' });
+    }
+
+    const job = await db.claimScheduledBroadcastById(id);
+    if (!job) {
+      const existing = await db.getScheduledBroadcastById(id);
+      if (!existing) return res.status(404).json({ error: 'Scheduled broadcast not found' });
+      return res.status(409).json({ error: `Cannot send broadcast with status '${existing.status}'` });
+    }
+
+    const admin = (req as any).admin.username;
+    try {
+      if (!isValidBroadcastTarget(job.target)) {
+        throw new Error(`Invalid target: ${job.target}`);
+      }
+      const cta = isValidBroadcastCta(job.cta) ? job.cta : 'none';
+      const result = await sendBroadcast(bot, job.message, job.target, admin, req.ip, cta);
+      await db.completeScheduledBroadcast(job.id, result);
+      res.json({ ok: true, ...result });
+    } catch (err: any) {
+      const msg = err?.message || String(err);
+      await db.failScheduledBroadcast(job.id, msg).catch(() => {});
+      res.status(500).json({ error: msg });
+    }
   });
 
   // ── DELETE /api/admin/broadcast/scheduled/:id ──────────────────────────────
@@ -1684,6 +1773,45 @@ export default function createServer(bot: any) {
       .catch(() => {});
 
     res.json({ ok: true, broadcast: cancelled });
+  });
+
+  // ── Broadcast templates ────────────────────────────────────────────────────
+  app.get('/api/admin/broadcast/templates', adminAuth, async (_req: Request, res: Response) => {
+    const templates = await db.getBroadcastTemplates();
+    res.json({ data: templates });
+  });
+
+  app.post('/api/admin/broadcast/templates', adminAuth, async (req: Request, res: Response) => {
+    const { name, message, target = 'all', cta = 'none' } = req.body;
+    if (!name || typeof name !== 'string' || !name.trim() || !message || typeof message !== 'string' || !message.trim()) {
+      return res.status(400).json({ error: 'name and message are required' });
+    }
+    if (!isValidBroadcastTarget(target)) {
+      return res.status(400).json({ error: `target must be one of: ${VALID_BROADCAST_TARGETS.join(', ')}` });
+    }
+    if (!isValidBroadcastCta(cta)) {
+      return res.status(400).json({ error: `cta must be one of: ${VALID_BROADCAST_CTAS.join(', ')}` });
+    }
+
+    const admin = (req as any).admin.username;
+    const template = await db.createBroadcastTemplate({
+      name: name.trim().slice(0, 80),
+      message: message.trim(),
+      target,
+      cta,
+      createdBy: admin,
+    });
+    res.status(201).json(template);
+  });
+
+  app.delete('/api/admin/broadcast/templates/:id', adminAuth, async (req: Request, res: Response) => {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid template id' });
+    }
+    const deleted = await db.deleteBroadcastTemplate(id);
+    if (!deleted) return res.status(404).json({ error: 'Template not found' });
+    res.json({ ok: true });
   });
 
   // ── GET /api/admin/messages ────────────────────────────────────────────────

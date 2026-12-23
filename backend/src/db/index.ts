@@ -2611,6 +2611,7 @@ export interface ScheduledBroadcast {
   id: number;
   message: string;
   target: string;
+  cta: string;
   scheduled_for: string;
   status: 'pending' | 'sending' | 'sent' | 'failed' | 'cancelled';
   created_by: string;
@@ -2625,16 +2626,92 @@ export interface ScheduledBroadcast {
 export async function createScheduledBroadcast(opts: {
   message: string;
   target: string;
+  cta?: string;
   scheduledFor: Date;
   createdBy: string;
 }): Promise<ScheduledBroadcast> {
   const { rows } = await pool.query<ScheduledBroadcast>(
-    `INSERT INTO scheduled_broadcasts (message, target, scheduled_for, created_by)
-     VALUES ($1, $2, $3, $4)
+    `INSERT INTO scheduled_broadcasts (message, target, cta, scheduled_for, created_by)
+     VALUES ($1, $2, $3, $4, $5)
      RETURNING *`,
-    [opts.message, opts.target, opts.scheduledFor.toISOString(), opts.createdBy]
+    [opts.message, opts.target, opts.cta ?? 'none', opts.scheduledFor.toISOString(), opts.createdBy]
   );
   return rows[0];
+}
+
+export async function updateScheduledBroadcast(
+  id: number,
+  opts: { message: string; target: string; cta: string; scheduledFor: Date }
+): Promise<ScheduledBroadcast | null> {
+  const { rows } = await pool.query<ScheduledBroadcast>(
+    `UPDATE scheduled_broadcasts
+     SET message = $2, target = $3, cta = $4, scheduled_for = $5
+     WHERE id = $1 AND status = 'pending'
+     RETURNING *`,
+    [id, opts.message, opts.target, opts.cta, opts.scheduledFor.toISOString()]
+  );
+  return rows[0] || null;
+}
+
+export async function claimScheduledBroadcastById(id: number): Promise<ScheduledBroadcast | null> {
+  const { rows } = await pool.query<ScheduledBroadcast>(
+    `UPDATE scheduled_broadcasts
+     SET status = 'sending'
+     WHERE id = $1 AND status = 'pending'
+     RETURNING *`,
+    [id]
+  );
+  return rows[0] || null;
+}
+
+export async function recoverStaleScheduledBroadcasts(): Promise<number[]> {
+  const { rows } = await pool.query<{ id: number }>(
+    `UPDATE scheduled_broadcasts
+     SET status = 'failed', sent_at = NOW(), error = 'Interrupted by server restart/redeploy'
+     WHERE status = 'sending'
+     RETURNING id`
+  );
+  return rows.map((r) => r.id);
+}
+
+// ── Saved broadcast templates ─────────────────────────────────────────────────
+
+export interface BroadcastTemplate {
+  id: number;
+  name: string;
+  message: string;
+  target: string;
+  cta: string;
+  created_by: string;
+  created_at: string;
+}
+
+export async function getBroadcastTemplates(): Promise<BroadcastTemplate[]> {
+  const { rows } = await pool.query<BroadcastTemplate>(
+    `SELECT * FROM broadcast_templates ORDER BY created_at DESC`
+  );
+  return rows;
+}
+
+export async function createBroadcastTemplate(opts: {
+  name: string;
+  message: string;
+  target: string;
+  cta: string;
+  createdBy: string;
+}): Promise<BroadcastTemplate> {
+  const { rows } = await pool.query<BroadcastTemplate>(
+    `INSERT INTO broadcast_templates (name, message, target, cta, created_by)
+     VALUES ($1, $2, $3, $4, $5)
+     RETURNING *`,
+    [opts.name, opts.message, opts.target, opts.cta, opts.createdBy]
+  );
+  return rows[0];
+}
+
+export async function deleteBroadcastTemplate(id: number): Promise<boolean> {
+  const { rowCount } = await pool.query(`DELETE FROM broadcast_templates WHERE id = $1`, [id]);
+  return (rowCount ?? 0) > 0;
 }
 
 export async function getScheduledBroadcasts(limit = 50): Promise<ScheduledBroadcast[]> {

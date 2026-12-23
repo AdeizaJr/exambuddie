@@ -14,6 +14,8 @@ import type {
   FunnelData,
   AdminMessage,
   ScheduledBroadcast,
+  BroadcastTemplate,
+  BroadcastCta,
   UserAdminMessage,
   BulkImportResult,
   PricingSettings,
@@ -426,15 +428,26 @@ export async function getAcquisition(): Promise<AcquisitionRow[]> {
   return req<AcquisitionRow[]>("GET", "/acquisition");
 }
 
-export type BroadcastTarget ="all" | "waec" | "jamb" | "neco" | "premium" | "free";
+export type BroadcastTarget =
+  | "all"
+  | "waec"
+  | "jamb"
+  | "neco"
+  | "premium"
+  | "free"
+  | "expired_premium"
+  | "inactive_7d"
+  | "no_exam_type";
 
 export async function broadcast(
   message: string,
-  target: BroadcastTarget
+  target: BroadcastTarget,
+  cta: BroadcastCta = "none"
 ): Promise<{ sent: number; failed: number; total: number }> {
   return req<{ sent: number; failed: number; total: number }>("POST", "/broadcast", {
     message,
     target,
+    cta,
   });
 }
 
@@ -446,13 +459,31 @@ export async function getScheduledBroadcasts(): Promise<ScheduledBroadcast[]> {
 export async function scheduleBroadcast(
   message: string,
   target: BroadcastTarget,
-  scheduledFor: string
+  scheduledFor: string,
+  cta: BroadcastCta = "none"
 ): Promise<ScheduledBroadcast> {
   return req<ScheduledBroadcast>("POST", "/broadcast/scheduled", {
     message,
     target,
+    cta,
     scheduledFor,
   });
+}
+
+export async function updateScheduledBroadcast(
+  id: number,
+  payload: { message: string; target: BroadcastTarget; cta: BroadcastCta; scheduledFor: string }
+): Promise<ScheduledBroadcast> {
+  return req<ScheduledBroadcast>("PATCH", `/broadcast/scheduled/${id}`, payload);
+}
+
+export async function sendScheduledBroadcastNow(
+  id: number
+): Promise<{ ok: boolean; sent: number; failed: number; total: number }> {
+  return req<{ ok: boolean; sent: number; failed: number; total: number }>(
+    "POST",
+    `/broadcast/scheduled/${id}/send-now`
+  );
 }
 
 export async function cancelScheduledBroadcast(
@@ -462,6 +493,24 @@ export async function cancelScheduledBroadcast(
     "DELETE",
     `/broadcast/scheduled/${id}`
   );
+}
+
+export async function getBroadcastTemplates(): Promise<BroadcastTemplate[]> {
+  const data = await req<{ data: BroadcastTemplate[] }>("GET", "/broadcast/templates");
+  return data.data ?? [];
+}
+
+export async function createBroadcastTemplate(payload: {
+  name: string;
+  message: string;
+  target: BroadcastTarget;
+  cta: BroadcastCta;
+}): Promise<BroadcastTemplate> {
+  return req<BroadcastTemplate>("POST", "/broadcast/templates", payload);
+}
+
+export async function deleteBroadcastTemplate(id: number): Promise<{ ok: boolean }> {
+  return req<{ ok: boolean }>("DELETE", `/broadcast/templates/${id}`);
 }
 
 export interface UserSearchResult {
