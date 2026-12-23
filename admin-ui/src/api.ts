@@ -13,6 +13,7 @@ import type {
   RetentionData,
   FunnelData,
   AdminMessage,
+  ScheduledBroadcast,
   UserAdminMessage,
   BulkImportResult,
   PricingSettings,
@@ -435,6 +436,32 @@ export async function broadcast(
     message,
     target,
   });
+}
+
+export async function getScheduledBroadcasts(): Promise<ScheduledBroadcast[]> {
+  const data = await req<{ data: ScheduledBroadcast[] }>("GET", "/broadcast/scheduled");
+  return data.data ?? [];
+}
+
+export async function scheduleBroadcast(
+  message: string,
+  target: BroadcastTarget,
+  scheduledFor: string
+): Promise<ScheduledBroadcast> {
+  return req<ScheduledBroadcast>("POST", "/broadcast/scheduled", {
+    message,
+    target,
+    scheduledFor,
+  });
+}
+
+export async function cancelScheduledBroadcast(
+  id: number
+): Promise<{ ok: boolean; broadcast: ScheduledBroadcast }> {
+  return req<{ ok: boolean; broadcast: ScheduledBroadcast }>(
+    "DELETE",
+    `/broadcast/scheduled/${id}`
+  );
 }
 
 export interface UserSearchResult {

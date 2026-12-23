@@ -679,6 +679,23 @@ const migrations = [
   // ── Abandoned-checkout recovery (2026-12-03): tracks last gentle follow-up after an
   // unpaid pending subscription so we never nag more than once per 7 days.
   `ALTER TABLE users ADD COLUMN IF NOT EXISTS checkout_nudge_sent_at TIMESTAMPTZ DEFAULT NULL`,
+
+  // ── Scheduled admin broadcasts (2026-12-23) ───────────────────────────────
+  `CREATE TABLE IF NOT EXISTS scheduled_broadcasts (
+    id SERIAL PRIMARY KEY,
+    message TEXT NOT NULL,
+    target VARCHAR(20) NOT NULL,
+    scheduled_for TIMESTAMPTZ NOT NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'sending', 'sent', 'failed', 'cancelled')),
+    created_by VARCHAR(100) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    sent_at TIMESTAMPTZ,
+    sent INT NOT NULL DEFAULT 0,
+    failed INT NOT NULL DEFAULT 0,
+    total INT NOT NULL DEFAULT 0,
+    error TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_scheduled_broadcasts_due ON scheduled_broadcasts(status, scheduled_for)`,
 ];
 
 async function migrate(): Promise<void> {
