@@ -62,9 +62,7 @@ function LoginPage({ onLogin }: { onLogin: (token: string) => void }) {
     <div className="flex min-h-screen items-center justify-center bg-bg p-4">
       <div className="w-full max-w-sm rounded-2xl border border-border bg-surface p-8 shadow-card-hover">
         <div className="mb-8 flex flex-col items-center gap-3 text-center">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-accent shadow-glow">
-            <span className="font-display text-2xl font-bold text-white">E</span>
-          </div>
+          <img src="/logo.png" alt="ExamBuddie" className="h-14 w-14 rounded-2xl shadow-glow" />
           <div>
             <h1 className="font-display text-xl font-bold text-white">ExamBuddie Admin</h1>
             <p className="mt-0.5 text-sm text-muted">Sign in to your dashboard</p>

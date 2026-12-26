@@ -218,9 +218,7 @@ export default function Layout({ pendingFlags, pendingAlerts, pendingBugs, onLog
       {/* Logo */}
       <div className="flex items-center justify-between px-4 py-5">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-accent shadow-glow">
-            <span className="font-display text-sm font-bold text-white">E</span>
-          </div>
+          <img src="/logo.png" alt="ExamBuddie" className="h-8 w-8 shrink-0 rounded-xl shadow-glow" />
           <div>
             <p className="font-display text-sm font-bold leading-tight text-white">ExamBuddie</p>
             <p className="text-[10px] leading-tight text-muted">Admin Panel</p>
@@ -335,9 +333,7 @@ export default function Layout({ pendingFlags, pendingAlerts, pendingBugs, onLog
           <Menu size={18} />
         </button>
         <div className="flex items-center gap-2">
-          <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-gradient-accent">
-            <span className="font-display text-xs font-bold text-white">E</span>
-          </div>
+          <img src="/logo.png" alt="ExamBuddie" className="h-6 w-6 shrink-0 rounded-lg" />
           <p className="font-display text-sm font-bold text-white">ExamBuddie Admin</p>
         </div>
         <div className="ml-auto flex items-center gap-1.5">

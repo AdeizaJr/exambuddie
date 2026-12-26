@@ -26,20 +26,13 @@ export function Nav() {
     <nav className="fixed inset-x-0 top-0 z-50 border-b border-slate-100 bg-white/80 backdrop-blur dark:border-slate-800 dark:bg-slate-950/80">
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
         <a href="/" className="flex items-center gap-2">
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" className="h-8 w-8 shrink-0">
-            <defs>
-              <linearGradient id="nav-bg" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor="#1D4ED8" />
-                <stop offset="100%" stopColor="#6D28D9" />
-              </linearGradient>
-            </defs>
-            <rect width="32" height="32" rx="7" fill="url(#nav-bg)" />
-            <rect x="6" y="6" width="4" height="20" rx="1" fill="white" />
-            <rect x="6" y="6" width="18" height="5" rx="1" fill="white" />
-            <rect x="6" y="13.5" width="13" height="4" rx="1" fill="white" />
-            <rect x="6" y="21" width="18" height="5" rx="1" fill="white" />
-            <path d="M26,22 L26.8,24.5 L29.5,25.2 L26.8,26 L26,28.5 L25.2,26 L22.5,25.2 L25.2,24.5 Z" fill="#FDE68A" />
-          </svg>
+          <img
+            src="/logo.png"
+            alt="ExamBuddie"
+            width={32}
+            height={32}
+            className="h-8 w-8 shrink-0"
+          />
           <span className="text-lg font-bold text-blue-700 sm:text-xl dark:text-blue-400">ExamBuddie</span>
         </a>
         <div className="hidden items-center gap-8 text-sm font-medium text-slate-600 md:flex dark:text-slate-300">
