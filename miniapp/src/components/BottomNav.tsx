@@ -1,5 +1,6 @@
 import { NavLink } from 'react-router';
 import { haptic } from '../telegram';
+import LiquidGlass from './LiquidGlass';
 
 function HomeIcon() {
   return (
@@ -60,38 +61,41 @@ const tabs = [
 export default function BottomNav() {
   return (
     <nav
-      className="fixed bottom-0 left-0 right-0 z-50 flex"
-      style={{
-        background: 'var(--tg-secondary-bg)',
-        borderTop: '1px solid rgba(0,0,0,0.08)',
-        paddingBottom: 'env(safe-area-inset-bottom)',
-      }}
+      aria-label="Main navigation"
+      className="pointer-events-none fixed inset-x-0 bottom-0 z-50 px-3 pb-[max(14px,env(safe-area-inset-bottom))]"
     >
-      {tabs.map(({ to, label, end, Icon }) => (
-        <NavLink
-          key={to}
-          to={to}
-          end={end}
-          onClick={() => haptic('selection')}
-          className={({ isActive }) =>
-            `relative flex flex-col items-center justify-center flex-1 pt-2 pb-1.5 gap-0.5 text-[10px] font-medium transition-colors ${
-              isActive ? 'text-blue-600' : 'text-[var(--tg-hint)]'
-            }`
-          }
-        >
-          {({ isActive }) => (
-            <>
-              {isActive && (
-                <span className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-0.5 rounded-b-full bg-blue-600" />
-              )}
-              <span className={isActive ? 'text-blue-600' : 'text-[var(--tg-hint)]'}>
-                <Icon />
-              </span>
-              <span>{label}</span>
-            </>
-          )}
-        </NavLink>
-      ))}
+      <LiquidGlass
+        radius={999}
+        depth={18}
+        frost={7}
+        refraction={22}
+        className="pointer-events-auto mx-auto max-w-[460px] rounded-full p-1"
+      >
+        {tabs.map(({ to, label, end, Icon }) => (
+          <NavLink
+            key={to}
+            to={to}
+            end={end}
+            onClick={() => haptic('selection')}
+            className={({ isActive }) =>
+              `relative flex h-[50px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-full text-[10px] transition-colors ${
+                isActive
+                  ? 'bg-blue-600/12 font-semibold text-blue-600'
+                  : 'liquid-glass-label font-medium text-[var(--tg-hint)]'
+              }`
+            }
+          >
+            {({ isActive }) => (
+              <>
+                <span className={isActive ? 'text-blue-600' : 'text-[var(--tg-hint)]'}>
+                  <Icon />
+                </span>
+                <span>{label}</span>
+              </>
+            )}
+          </NavLink>
+        ))}
+      </LiquidGlass>
     </nav>
   );
 }
