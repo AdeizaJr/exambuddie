@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { Nav } from "../components/Nav";
 
 const BOT_URL_JAMB = "https://t.me/ExamBuddieBot?start=from_jamb";
@@ -134,6 +135,38 @@ export default function JambPage() {
               <div className="mt-1 text-xs text-blue-200 sm:text-sm">{label}</div>
             </div>
           ))}
+        </div>
+      </section>
+
+      {/* Recommended JAMB Novel */}
+      <section className="border-b border-slate-100 bg-white px-4 py-12 sm:px-6 sm:py-16 dark:border-slate-800 dark:bg-slate-950">
+        <div className="mx-auto flex max-w-4xl flex-col items-start justify-between gap-6 rounded-2xl border border-blue-200 bg-blue-50/70 p-6 sm:flex-row sm:items-center sm:p-8 dark:border-blue-900 dark:bg-blue-950/40">
+          <div>
+            <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-blue-100 px-3 py-1 text-xs font-semibold text-blue-700 dark:bg-blue-900 dark:text-blue-300">
+              📖 Recommended JAMB Novel
+            </div>
+            <h2 className="text-xl font-bold text-slate-900 sm:text-2xl dark:text-white">
+              Wounds to Wings — Samuel Adekoya
+            </h2>
+            <p className="mt-1.5 max-w-xl text-sm text-slate-600 dark:text-slate-400">
+              Download the JAMB Use of English recommended novel (PDF, 20 pages) to read offline anytime.
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-3">
+            <a
+              href="/downloads/wounds-to-wings-samuel-adekoya.pdf"
+              download="Wounds-to-Wings-by-Samuel-Adekoya-JAMB-Novel.pdf"
+              className="rounded-full bg-blue-700 px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-blue-800"
+            >
+              Download PDF ↓
+            </a>
+            <Link
+              href="/jamb/novel"
+              className="rounded-full border border-blue-200 bg-white px-5 py-3 text-sm font-semibold text-blue-700 transition-colors hover:bg-blue-50 dark:border-blue-800 dark:bg-slate-900 dark:text-blue-300 dark:hover:bg-slate-800"
+            >
+              Details →
+            </Link>
+          </div>
         </div>
       </section>
 
