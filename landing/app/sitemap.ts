@@ -46,6 +46,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     { url: base, lastModified: new Date("2026-07-11"), changeFrequency: "weekly", priority: 1 },
     { url: `${base}/waec`, lastModified: new Date("2026-07-10"), changeFrequency: "monthly", priority: 0.9 },
     { url: `${base}/jamb`, lastModified: new Date("2026-07-10"), changeFrequency: "monthly", priority: 0.9 },
+    { url: `${base}/jamb/novel`, lastModified: new Date("2026-12-29"), changeFrequency: "monthly", priority: 0.85 },
     { url: `${base}/neco`, lastModified: new Date("2026-07-10"), changeFrequency: "monthly", priority: 0.9 },
     ...waecSubjectEntries,
     ...jambSubjectEntries,
