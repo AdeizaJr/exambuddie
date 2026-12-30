@@ -306,6 +306,7 @@ export interface UsersFilter {
   sentDate?: string;
   sort?: 'activity';
   blocked?: '1';
+  active?: '1';
 }
 
 export async function getUsers(filter: UsersFilter = {}): Promise<PaginatedResponse<User>> {

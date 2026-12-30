@@ -123,6 +123,17 @@ const examRank = (examType: string) => {
   return i === -1 ? EXAM_ORDER.length : i;
 };
 
+async function fetchAllActiveUsers(): Promise<User[]> {
+  const first = await getUsers({ page: 1, limit: 100, sort: "activity", active: "1" });
+  if (first.pages <= 1) return first.data;
+  const rest = await Promise.all(
+    Array.from({ length: first.pages - 1 }, (_, i) =>
+      getUsers({ page: i + 2, limit: 100, sort: "activity", active: "1" })
+    )
+  );
+  return [first.data, ...rest.map((r) => r.data)].flat();
+}
+
 export default function Overview() {
   const { toast, confirm } = useToast();
   const [stats, setStats] = useState<Stats | null>(null);
@@ -148,15 +159,15 @@ export default function Overview() {
       invalidateCache("/bug-reports");
     }
     try {
-      const [s, u, g, a, b] = await Promise.all([
+      const [s, activeUsers, g, a, b] = await Promise.all([
         getStats(),
-        getUsers({ page: 1, limit: 8, sort: "activity" }),
+        fetchAllActiveUsers(),
         getGrowthAnalytics(),
         getAlerts(),
         getBugReports(false),
       ]);
       setStats(s);
-      setRecentUsers(u.data);
+      setRecentUsers(activeUsers);
       setGrowth(g);
       setActiveAlerts(a.length);
       setOpenBugs(b.length);
@@ -445,7 +456,12 @@ export default function Overview() {
       {/* Recent users table */}
       <div className="overflow-hidden rounded-xl border border-border bg-surface shadow-card">
         <div className="flex items-center justify-between border-b border-border px-5 py-4">
-          <h2 className="text-sm font-semibold text-white">Most Active Users</h2>
+          <h2 className="text-sm font-semibold text-white">
+            Most Active Users
+            {recentUsers.length > 0 && (
+              <span className="ml-2 text-xs font-normal text-muted">({recentUsers.length})</span>
+            )}
+          </h2>
           <Link to="/users" className="text-xs font-medium text-accent hover:underline">
             View all users →
           </Link>
