@@ -1101,6 +1101,7 @@ export default function createServer(bot: any) {
     // Only users who have blocked the bot (or deleted their Telegram account)
     const blockedOnly = req.query.blocked === '1';
     if (blockedOnly) conditions.push(`blocked_at IS NOT NULL`);
+    if (req.query.active === '1') conditions.push(`last_active_date IS NOT NULL`);
 
     // Filter by who received QOTD / Did You Know on a given day (defaults to today,
     // client always sends an explicit date so "today" means the client's today).
